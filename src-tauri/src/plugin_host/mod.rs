@@ -80,6 +80,12 @@ struct HostInner {
     /// in dev builds, where the repo `plugins/` dir plays that role.
     bundled_dir: Option<PathBuf>,
     shared: Mutex<SharedState>,
+    /// Serializes plugin-storage read/modify/write cycles. Storage ops run
+    /// both on tauri command threads and the web bridge's blocking pool —
+    /// without this, two concurrent whole-file writes interleave and tear
+    /// the JSON (seen in the wild: a shorter document's tail followed by an
+    /// older, longer one).
+    storage_io: Mutex<()>,
     /// Plugin-to-plugin capabilities (`host_call("capabilities", …)` and the
     /// `plugin_capability_call` command). Same Arc each BridgeState holds.
     capabilities: CapabilityRegistry,
@@ -282,6 +288,7 @@ pub fn init_state(app: &AppHandle) -> PluginHostState {
             app_data_dir,
             bundled_dir,
             shared: Mutex::new(SharedState { plugins, config }),
+            storage_io: Mutex::new(()),
             capabilities,
         }),
     }
@@ -686,10 +693,16 @@ impl PluginHostState {
     }
 
     pub fn storage_get(&self, plugin_id: &str, key: &str) -> Option<Value> {
+        let _io = self.inner.storage_io.lock().ok()?;
         self.storage_map(plugin_id).ok()?.get(key).cloned()
     }
 
     pub fn storage_set(&self, plugin_id: &str, key: &str, value: &Value) -> Result<(), String> {
+        let _io = self
+            .inner
+            .storage_io
+            .lock()
+            .map_err(|e| e.to_string())?;
         let mut map = self.storage_map(plugin_id)?;
         if value.is_null() {
             map.remove(key);
