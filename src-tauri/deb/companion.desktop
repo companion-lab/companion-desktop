@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Companion
+GenericName=AI companion
+Comment=Your AI agent, with a body.
+Exec=companion
+Icon=companion
+Terminal=false
+Categories=Utility;
+StartupWMClass=companion
