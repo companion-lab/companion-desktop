@@ -14,7 +14,25 @@ use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // Linux: the desktop-file actions (deb/companion.desktop) and a plain
+    // re-launch start a second process; forward its argv to the running
+    // instance instead of showing a second pet. Must be the first plugin
+    // registered, so it sits ahead of the .plugin() calls below.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if argv.iter().any(|arg| arg == "--settings") {
+            if let Err(e) = show_settings(app) {
+                eprintln!("[main] single-instance: open settings failed: {e}");
+            }
+            return;
+        }
+        // Plain re-launch or the "Show" action: reveal the pet window.
+        show_main_window(app);
+    }));
+
+    builder
         .plugin(tauri_plugin_http::init())
         // Global shortcuts are registered from plugin frontends (e.g. the stt
         // plugin's mic toggle) through the JS API — the host only provides the
@@ -53,6 +71,16 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             if let Err(e) = tray_menu::install(app) {
                 eprintln!("[main] tray menu failed: {e}");
+            }
+
+            // Linux: launched with `--settings` from the desktop-file Settings
+            // action while the app was closed (a second launch forwards the
+            // argv to the single-instance callback above instead).
+            #[cfg(target_os = "linux")]
+            if std::env::args().skip(1).any(|arg| arg == "--settings") {
+                if let Err(e) = show_settings(app.handle()) {
+                    eprintln!("[main] argv: open settings failed: {e}");
+                }
             }
 
             // Shared handler for the tray menu items (inert on macOS, where
@@ -199,6 +227,18 @@ fn show_settings(app: &tauri::AppHandle) -> Result<(), String> {
 /// Create the settings webview. Called hidden at startup to warm the page and
 /// on demand if the window was never created or got destroyed.
 fn build_settings_window(app: &tauri::AppHandle, visible: bool) -> Result<(), String> {
+    // Idempotent: the prewarm thread and an early `--settings` launch can both
+    // reach here with the window already built, and a second build with the
+    // same label would error out. Reveal the existing webview instead.
+    if let Some(win) = app.get_webview_window("settings") {
+        if visible {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        return Ok(());
+    }
+
     // WebviewUrl::App resolves per runtime mode — the dev server under
     // `tauri dev` (custom-protocol feature off), the embedded frontendDist in
     // built bundles (feature on). A manual dev_url check here would send

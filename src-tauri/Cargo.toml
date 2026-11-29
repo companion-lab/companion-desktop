@@ -64,6 +64,10 @@ x11-dl = "2.21"
 # lockfile entries.
 gtk = "0.18"
 cairo-rs = "0.18"
+# Desktop-file actions (deb/companion.desktop) and plain re-launches spawn a
+# second process; this forwards its argv to the running instance instead of
+# starting a second pet. Must be the first plugin registered (lib.rs).
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # objc2: transparent-window setup in lib.rs. Mic permission (TCC) lives in

@@ -118,6 +118,18 @@ Model weights are never committed; the scripts fetch them into gitignored
 paths. Attribution and full license texts live in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+### Linux app menu
+
+The pet window skips the taskbar, so Linux has no Dock menu like macOS.
+Right-clicking the app icon (Activities overview, dash/dock, KDE taskbar)
+instead offers **Settings** and **Show** via desktop-file actions
+(`src-tauri/deb/companion.desktop`), and launching the app a second time
+focuses the running instance. The tray icon (Settings / Show / Quit) needs
+`libayatana-appindicator3` (declared as a deb dependency); vanilla GNOME Shell
+additionally needs the
+[AppIndicator/KStatusNotifierItem extension](https://extensions.gnome.org/extension/615/appindicator-support/)
+to display it.
+
 ## Testing
 
 ```bash

@@ -52,6 +52,11 @@
     "resources": [
       "resources"
     ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "deb/companion.desktop"
+      }
+    },
     "macOS": {
       "entitlements": "Entitlements.plist",
       "infoPlist": "Info.plist",

@@ -262,6 +262,20 @@ jobs:
               deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
               dpkg-deb -x "$deb" deb-root
               root="deb-root/usr/lib/companion/resources/plugins"
+              # Desktop-file actions: the Linux stand-in for the macOS Dock
+              # menu (right-click the app icon -> Settings / Show). The
+              # bundler only renders deb/companion.desktop when the config
+              # points at it, so assert the actions actually landed.
+              desktop="deb-root/usr/share/applications/companion.desktop"
+              [ -f "$desktop" ] \
+                || { echo "::error::deb is missing $desktop"; exit 1; }
+              grep -q '^Actions=companion-settings;companion-show;$' "$desktop" \
+                || { echo "::error::desktop file is missing the Actions= line"; exit 1; }
+              grep -q '^\[Desktop Action companion-settings\]$' "$desktop" \
+                || { echo "::error::desktop file is missing the Settings action section"; exit 1; }
+              grep -q '^Exec=companion --settings$' "$desktop" \
+                || { echo "::error::desktop file Settings action does not launch 'companion --settings'"; exit 1; }
+              echo "desktop file contains Settings/Show actions"
               ;;
             *)
               echo "::error::unexpected runner os '$RUNNER_OS'"; exit 1 ;;
