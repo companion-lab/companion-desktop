@@ -80,6 +80,33 @@ pub async fn plugin_set_enabled(
         .map_err(|e| format!("plugin task failed: {e}"))?
 }
 
+/// Qualified names (`{plugin_id}__{tool}`) of tools hidden from the model
+/// (`tools-config.json`).
+#[tauri::command(rename_all = "snake_case")]
+pub fn plugin_list_disabled_tools(state: State<'_, PluginHostState>) -> Vec<String> {
+    state.list_disabled_tools()
+}
+
+/// Hide or re-offer one tool from the model and broadcast
+/// `tools-disabled-changed` with the fresh disabled list.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_set_tool_disabled(
+    state: State<'_, PluginHostState>,
+    plugin_id: String,
+    name: String,
+    disabled: bool,
+) -> Result<Vec<String>, String> {
+    if name.trim().is_empty() {
+        return Err("name is required".into());
+    }
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        state.set_tool_disabled(&plugin_id, &name, disabled)
+    })
+    .await
+    .map_err(|e| format!("plugin task failed: {e}"))?
+}
+
 /// Base64 frontend bundle of a plugin, imported by the webview as a blob URL.
 /// Runs on the blocking pool: reads the bundle from disk and base64-encodes it.
 #[tauri::command(rename_all = "snake_case")]

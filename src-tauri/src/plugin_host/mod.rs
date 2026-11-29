@@ -94,6 +94,11 @@ struct HostInner {
 struct SharedState {
     plugins: Vec<LoadedPlugin>,
     config: BTreeMap<String, bool>,
+    /// Per-tool model visibility, keyed by qualified tool name
+    /// (`{plugin_id}__{tool}`): `false` = hidden from the model and rejected
+    /// on dispatch, absent/`true` = offered. Same shape and convention as
+    /// `config` above.
+    tool_config: BTreeMap<String, bool>,
 }
 
 pub struct LoadedPlugin {
@@ -197,8 +202,10 @@ pub struct PluginToolInfo {
 const PLUGINS_DIR: &str = "plugins";
 const DATA_DIR: &str = "plugins-data";
 const CONFIG_FILE: &str = "plugins-config.json";
+const TOOLS_CONFIG_FILE: &str = "tools-config.json";
 const REMOVED_FILE: &str = "plugins-removed.json";
 const CHANGED_EVENT: &str = "plugins-changed";
+const TOOLS_CHANGED_EVENT: &str = "tools-disabled-changed";
 /// Bundled feature plugins ship here inside the app resources and are seeded
 /// into `{app_data}/plugins/` on startup (unless tombstoned by uninstall).
 const BUNDLED_RESOURCE_DIR: &str = "plugins";
@@ -213,6 +220,7 @@ pub fn init_state(app: &AppHandle) -> PluginHostState {
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir());
     let config = load_config(&app_data_dir);
+    let tool_config = load_tool_config(&app_data_dir);
     // Per-plugin file-storage roots must exist before backend `init` runs,
     // because backends may write into them right away.
     let data_dir = app_data_dir.join(DATA_DIR);
@@ -287,7 +295,7 @@ pub fn init_state(app: &AppHandle) -> PluginHostState {
             app: app.clone(),
             app_data_dir,
             bundled_dir,
-            shared: Mutex::new(SharedState { plugins, config }),
+            shared: Mutex::new(SharedState { plugins, config, tool_config }),
             storage_io: Mutex::new(()),
             capabilities,
         }),
@@ -532,6 +540,17 @@ impl PluginHostState {
             if !inner.config.get(plugin_id).copied().unwrap_or(true) {
                 return Err(format!("plugin {plugin_id} is disabled"));
             }
+            // Model-dispatched tool calls ("tool" method, payload `{"name": …}`)
+            // to a disabled tool are rejected here; chat also filters the tool
+            // list, this catches stale callers mid-turn.
+            if method == "tool" {
+                if let Some(name) = payload.get("name").and_then(Value::as_str) {
+                    let qualified = format!("{plugin_id}__{name}");
+                    if !inner.tool_config.get(&qualified).copied().unwrap_or(true) {
+                        return Err(format!("tool {qualified} is disabled"));
+                    }
+                }
+            }
             plugin
                 .backend
                 .clone()
@@ -665,6 +684,43 @@ impl PluginHostState {
         drop(guard);
         let _ = self.inner.app.emit(CHANGED_EVENT, &infos);
         Ok(infos)
+    }
+
+    /// Qualified names (`{plugin_id}__{tool}`) of tools hidden from the model.
+    pub fn list_disabled_tools(&self) -> Vec<String> {
+        let guard = match self.lock() {
+            Ok(guard) => guard,
+            Err(e) => {
+                eprintln!("[plugins] list_disabled_tools failed: {e}");
+                return Vec::new();
+            }
+        };
+        disabled_tool_names(&guard.tool_config)
+    }
+
+    /// Hide or re-offer one tool, persist `tools-config.json`, and broadcast
+    /// `tools-disabled-changed` with the fresh disabled list.
+    pub fn set_tool_disabled(
+        &self,
+        plugin_id: &str,
+        name: &str,
+        disabled: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut guard = self.lock()?;
+        if !guard.plugins.iter().any(|p| p.manifest.id == plugin_id) {
+            return Err(format!("unknown plugin: {plugin_id}"));
+        }
+        let qualified = format!("{plugin_id}__{name}");
+        if disabled {
+            guard.tool_config.insert(qualified, false);
+        } else {
+            guard.tool_config.remove(&qualified);
+        }
+        save_tool_config(&self.inner.app_data_dir, &guard.tool_config)?;
+        let disabled_list = disabled_tool_names(&guard.tool_config);
+        drop(guard);
+        let _ = self.inner.app.emit(TOOLS_CHANGED_EVENT, &disabled_list);
+        Ok(disabled_list)
     }
 
     /// Base64 of the frontend bundle; the webview decodes it into a blob URL
@@ -1115,6 +1171,34 @@ fn load_config(app_data_dir: &Path) -> BTreeMap<String, bool> {
 fn save_config(app_data_dir: &Path, config: &BTreeMap<String, bool>) -> Result<(), String> {
     let json = serde_json::to_vec(config).map_err(|e| e.to_string())?;
     std::fs::write(config_path(app_data_dir), json).map_err(|e| e.to_string())
+}
+
+fn tool_config_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(TOOLS_CONFIG_FILE)
+}
+
+fn load_tool_config(app_data_dir: &Path) -> BTreeMap<String, bool> {
+    match std::fs::read(tool_config_path(app_data_dir)) {
+        Ok(raw) => serde_json::from_slice(&raw).unwrap_or_default(),
+        Err(_) => BTreeMap::new(),
+    }
+}
+
+fn save_tool_config(
+    app_data_dir: &Path,
+    tool_config: &BTreeMap<String, bool>,
+) -> Result<(), String> {
+    let json = serde_json::to_vec(tool_config).map_err(|e| e.to_string())?;
+    std::fs::write(tool_config_path(app_data_dir), json).map_err(|e| e.to_string())
+}
+
+/// Qualified names currently hidden from the model (`false` entries).
+fn disabled_tool_names(tool_config: &BTreeMap<String, bool>) -> Vec<String> {
+    tool_config
+        .iter()
+        .filter(|(_, enabled)| !**enabled)
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 fn storage_path(app_data_dir: &Path, plugin_id: &str) -> PathBuf {
