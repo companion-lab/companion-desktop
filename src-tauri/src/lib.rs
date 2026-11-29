@@ -10,7 +10,7 @@ mod updater;
 mod tray_menu;
 mod web_bridge;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -75,6 +75,22 @@ pub fn run() {
             // to browsers while this process hosts it (COMPANION_WEB=0 to
             // disable; COMPANION_WEB_LAN=1 for 0.0.0.0 + access token).
             web_bridge::start(app.handle().clone());
+
+            // Native keep-alive tick: WebKit freezes DOM timers on hidden or
+            // occluded pages, so in-page idle defenses (audio session
+            // keep-alive, watchdogs) silently stop running exactly when the
+            // app sits idle — the "TTS renders but stays silent until
+            // restart" wedge. This tick comes from native timers, which are
+            // never throttled, and wakes every webview; plugins opt in by
+            // listening for the event (e.g. the sakura voice plugin restarts
+            // its audio session against the current output device).
+            let tick_handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                if let Err(e) = tick_handle.emit("companion:host-tick", ()) {
+                    eprintln!("[main] host-tick emit failed: {e}");
+                }
+            });
 
             // Warm the settings webview so its first open is instant — but a
             // beat later, off the boot path: a second webview spawning while
