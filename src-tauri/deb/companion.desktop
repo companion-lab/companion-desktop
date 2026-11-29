@@ -8,3 +8,12 @@ Icon=companion
 Terminal=false
 Categories=Utility;
 StartupWMClass=companion
+Actions=companion-settings;companion-show;
+
+[Desktop Action companion-settings]
+Name=Settings
+Exec=companion --settings
+
+[Desktop Action companion-show]
+Name=Show
+Exec=companion
