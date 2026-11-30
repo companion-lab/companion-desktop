@@ -696,6 +696,11 @@ body {
   font-weight: 600;
 }
 
+/* Section-level error line (failed import/update/delete/restore). */
+.st-plugins-error {
+  color: var(--danger);
+}
+
 /* Software update (About tab) */
 .st-update-row {
   display: flex;
@@ -1592,6 +1597,23 @@ button:disabled {
 }
 .plugin-row-disabled .plugin-info {
   opacity: 0.55;
+}
+/* Row whose update is downloading or queued: subtle accent border so the
+   active work is visible at a glance. */
+.plugin-row-updating {
+  border-color: rgba(125, 211, 252, 0.35);
+}
+.plugin-info {
+  flex: 1;
+  min-width: 0;
+}
+/* Right-side Update/Enable/Delete buttons: never squeezed by long
+   descriptions, and drop under the info on narrow windows. */
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .plugin-title {
   display: flex;

@@ -1,0 +1,212 @@
+<!doctype html>
+<!-- TEMPORARY dev-only harness for visual checks of the Plugins settings tab:
+     installs a fake __TAURI_INTERNALS__ before the app loads, then renders the
+     same settings page. Not part of the build. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Settings (mock)</title>
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #030014;
+        font-family: system-ui, -apple-system, sans-serif;
+        color: #ffffff;
+        overflow-y: auto;
+      }
+    </style>
+    <script>
+      // Fake Tauri IPC: enough of the plugin host surface to drive the
+      // Plugins tab. installWebBridge() sees __TAURI_INTERNALS__ and stays
+      // inert, so the whole app runs against these stubs.
+      (function () {
+        const plugins = [
+          {
+            id: "alarms", name: "Alarms", version: "0.7.3",
+            description: "Recurring and one-shot alarms the avatar can manage by voice.",
+            permissions: ["storage", "events", "tools"],
+            enabled: true, hasFrontend: true, hasBackend: true, backendLoaded: true,
+            loadError: null, frontendPath: null, dir: "/mock/plugins/alarms",
+            bundled: true,
+            versionCheckUrl: "https://github.com/o/alarms/releases/latest",
+            updateUrl: "https://github.com/o/alarms/releases/download/v{version}/alarms-{version}-{platform}.zip",
+          },
+          {
+            id: "chat", name: "Chat", version: "0.7.3",
+            description: "The chat box and the model loop driving the avatar's replies.",
+            permissions: ["storage", "events", "tools", "secrets"],
+            enabled: true, hasFrontend: true, hasBackend: false, backendLoaded: false,
+            loadError: null, frontendPath: null, dir: "/mock/plugins/chat",
+            bundled: true, versionCheckUrl: null, updateUrl: null,
+          },
+          {
+            id: "stt", name: "Speech Recognition", version: "0.7.1",
+            description: "Voice input via local Whisper or a cloud engine.",
+            permissions: ["events", "secrets", "microphone"],
+            enabled: true, hasFrontend: true, hasBackend: true, backendLoaded: true,
+            loadError: null, frontendPath: null, dir: "/mock/plugins/stt",
+            bundled: true,
+            versionCheckUrl: "https://github.com/o/stt/releases/latest",
+            updateUrl: "https://github.com/o/stt/releases/download/v{version}/stt-{version}-{platform}.zip",
+          },
+          {
+            id: "vrm", name: "VRM Avatar", version: "0.7.2",
+            description: "Loads VRM models and renders the companion avatar.",
+            permissions: ["storage", "events"],
+            enabled: true, hasFrontend: true, hasBackend: true, backendLoaded: true,
+            loadError: null, frontendPath: null, dir: "/mock/plugins/vrm",
+            bundled: true,
+            versionCheckUrl: "https://github.com/o/vrm/releases/latest",
+            updateUrl: "https://github.com/o/vrm/releases/download/v{version}/vrm-{version}-{platform}.zip",
+          },
+          {
+            id: "todos", name: "Todos", version: "0.1.0",
+            description: "A shared todo list the avatar keeps updated on request.",
+            permissions: ["storage", "events", "tools"],
+            enabled: false, hasFrontend: true, hasBackend: true, backendLoaded: false,
+            loadError: "backend binary missing executable bit",
+            frontendPath: null, dir: "/mock/plugins/todos",
+            bundled: false, versionCheckUrl: null, updateUrl: null,
+          },
+        ];
+
+        // version check results: alarms up to date, others have newer releases
+        const checkResults = [
+          { pluginId: "alarms", currentVersion: "0.7.3", latestVersion: "0.7.3", updateAvailable: false, error: null },
+          { pluginId: "stt", currentVersion: "0.7.1", latestVersion: "0.7.4", updateAvailable: true, error: null },
+          { pluginId: "vrm", currentVersion: "0.7.2", latestVersion: "0.8.0", updateAvailable: true, error: null },
+        ];
+
+        let nextCbId = 1;
+        let nextEventId = 1;
+        const callbacks = new Map();
+        const listeners = new Map(); // event name -> Set<callbackId>
+
+        function deliver(eventName, payload) {
+          const ids = listeners.get(eventName);
+          if (!ids) return;
+          for (const id of ids) {
+            const entry = callbacks.get(id);
+            if (!entry) continue;
+            entry.handler({ event: eventName, id: nextEventId++, payload });
+          }
+        }
+
+        const BYTE = 1024 * 1024; // emit progress per MB
+
+        function simulateUpdate(pluginId, target) {
+          const total = 47 * BYTE;
+          let received = 0;
+          const timer = setInterval(() => {
+            received += 6 * BYTE;
+            if (received < total) {
+              deliver("plugin-update-progress", { pluginId, received, total });
+              return;
+            }
+            clearInterval(timer);
+            const p = plugins.find((x) => x.id === pluginId);
+            if (p) p.version = target;
+            deliver("plugins-changed", plugins.map((x) => ({ ...x })));
+          }, 350);
+        }
+
+        function failUpdate(pluginId) {
+          setTimeout(() => {
+            deliver("plugin-update-failed", {
+              pluginId,
+              message: "update download responded with HTTP 404",
+            });
+          }, 900);
+        }
+
+        window.__TAURI_INTERNALS__ = {
+          metadata: {
+            currentWindow: { label: "settings" },
+            currentWebview: { label: "settings" },
+          },
+          plugins: {},
+          transformCallback(callback, once = false) {
+            const id = nextCbId++;
+            if (callback) callbacks.set(id, { handler: callback, once });
+            return id;
+          },
+          unregisterCallback(id) {
+            callbacks.delete(id);
+          },
+          runCallback(id, data) {
+            const entry = callbacks.get(id);
+            if (!entry) return;
+            if (entry.once) callbacks.delete(id);
+            entry.handler(data);
+          },
+          convertFileSrc(path) {
+            return path;
+          },
+          invoke(cmd, args) {
+            console.log("[mock invoke]", cmd, args);
+            switch (cmd) {
+              case "plugin_list":
+                return Promise.resolve(plugins.map((p) => ({ ...p })));
+              case "plugin_check_updates":
+                return Promise.resolve(checkResults.map((r) => ({ ...r })));
+              case "plugin:event|listen": {
+                const { event, handler } = args;
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event).add(handler);
+                return Promise.resolve(nextEventId++);
+              }
+              case "plugin:event|unlisten": {
+                for (const set of listeners.values()) set.delete(args.handler);
+                return Promise.resolve(null);
+              }
+              case "plugin:event|emit": {
+                if (args.event === "app-reload") window.location.reload();
+                return Promise.resolve(null);
+              }
+              case "plugin_set_enabled": {
+                const p = plugins.find((x) => x.id === args.plugin_id);
+                if (p) p.enabled = args.enabled;
+                return Promise.resolve(null);
+              }
+              case "plugin_delete": {
+                const i = plugins.findIndex((x) => x.id === args.plugin_id);
+                if (i >= 0) plugins.splice(i, 1);
+                return Promise.resolve(null);
+              }
+              case "plugin_import_archive":
+              case "plugin_restore_bundled":
+                setTimeout(
+                  () => deliver("plugins-changed", plugins.map((x) => ({ ...x }))),
+                  500,
+                );
+                return Promise.resolve(null);
+              case "plugin_update": {
+                // args: { plugin_id, latest_version }. Fail the VRM update so
+                // the batch error path is visible; everything else succeeds.
+                if (args.plugin_id === "vrm") failUpdate(args.plugin_id);
+                else simulateUpdate(args.plugin_id, args.latest_version);
+                return Promise.resolve(null);
+              }
+              case "plugin_read_frontend":
+                return Promise.reject("no frontend in mock");
+              default:
+                console.warn("[mock] unhandled command:", cmd);
+                return Promise.resolve(null);
+            }
+          },
+        };
+        window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+          unregisterListener() {},
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/settings.tsx"></script>
+  </body>
+</html>

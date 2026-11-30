@@ -1,6 +1,7 @@
 // Settings UI for the plugin system itself: lists discovered plugins with
 // enable/disable, permissions, and load errors; supports importing a plugin
-// from a .zip archive. Dogfoods the same contribution API as everything else
+// from a .zip archive and updating one or all plugins to their newest
+// release. Dogfoods the same contribution API as everything else
 // (registered in builtin.tsx).
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,6 +21,12 @@ type UpdateProgressPayload = {
   total: number | null;
 };
 type UpdateFailedPayload = { pluginId: string; message: string };
+
+// One planned update: the version to install and the version being replaced.
+// Completion detection compares the plugin list's version against the one we
+// started from, so an unrelated plugins-changed broadcast (e.g. a toggle from
+// another window) can't retire an in-flight download.
+type QueuedUpdate = { pluginId: string; target: string; fromVersion: string };
 
 // Auto-check throttling: the newest-version map is persisted so re-entering
 // the Plugins tab inside the TTL doesn't re-hit every check URL. Short TTL —
@@ -56,7 +63,9 @@ export function PluginsSection() {
   const [pendingRestart, setPendingRestart] = useState(false);
   // plugin id → newest version a check found (only when newer than installed).
   const [updates, setUpdates] = useState<Record<string, string>>({});
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  // Plugins with an update in flight or queued (Update all runs them one at a
+  // time; the active one's download progress streams through updateProgress).
+  const [updatingIds, setUpdatingIds] = useState<string[]>([]);
   const [updateProgress, setUpdateProgress] = useState<
     Record<string, { received: number; total: number | null }>
   >({});
@@ -70,6 +79,17 @@ export function PluginsSection() {
   // The auto-check on section open runs once per mount; manual checks via the
   // toolbar button re-run it on demand.
   const autoCheckDoneRef = useRef(false);
+  // Update queue: the row button and "Update all" both run through it — one
+  // download at a time, because each import replaces the plugin package on
+  // disk and reloads its backend (parallel imports would race). The queue
+  // controller only touches refs + state setters, so the mount-time event
+  // listeners reach it through beginUpdateRef without going stale.
+  const activeUpdateRef = useRef<QueuedUpdate | null>(null);
+  const updateQueueRef = useRef<QueuedUpdate[]>([]);
+  // Batch size of the running Update-all, for its "Updating 2/3…" label; 0
+  // when no batch is running (single-row updates don't set it).
+  const updateAllTotalRef = useRef(0);
+  const beginUpdateRef = useRef<(entry: QueuedUpdate) => void>(() => {});
 
   const refresh = useCallback(async () => {
     try {
@@ -124,31 +144,34 @@ export function PluginsSection() {
     }
   }, []);
 
-  /** Download the plugin's update package and re-import it in place. */
-  const startUpdate = useCallback(
-    async (plugin: PluginInfo, target: string) => {
-      setUpdatingId(plugin.id);
-      setUpdateProgress((prev) => ({
-        ...prev,
-        [plugin.id]: { received: 0, total: null },
-      }));
-      setError(null);
-      try {
-        // Fire-and-forget on the Rust side: progress events stream the
-        // download, plugins-changed signals the completed import, and
-        // plugin-update-failed reports a failure.
-        await invoke("plugin_update", {
-          plugin_id: plugin.id,
-          latest_version: target,
-        });
-      } catch (e) {
-        setUpdatingId(null);
-        clearUpdateProgress(plugin.id);
-        setError(e instanceof Error ? e.message : String(e));
+  /** Queue one plugin's update (row button path): it starts immediately when
+   *  no download is active — the queue controller runs one at a time. */
+  const startUpdate = useCallback((plugin: PluginInfo, target: string) => {
+    beginUpdateRef.current({
+      pluginId: plugin.id,
+      target,
+      fromVersion: plugin.version,
+    });
+  }, []);
+
+  /** Update every plugin with an available release, one at a time: downloads
+   *  are sequential so each import lands alone (import_archive replaces the
+   *  package and reloads the backend — parallel imports would race). */
+  const startUpdateAll = useCallback(() => {
+    if (plugins === null || activeUpdateRef.current !== null) return;
+    const entries: QueuedUpdate[] = [];
+    for (const p of plugins) {
+      const target = updates[p.id];
+      if (target !== undefined) {
+        entries.push({ pluginId: p.id, target, fromVersion: p.version });
       }
-    },
-    [clearUpdateProgress],
-  );
+    }
+    if (entries.length === 0) return;
+    updateAllTotalRef.current = entries.length;
+    updateQueueRef.current = entries.slice(1);
+    setUpdatingIds(entries.map((e) => e.pluginId));
+    beginUpdateRef.current(entries[0]);
+  }, [plugins, updates]);
 
   // The section remounts on every visit to the Plugins tab, so this fetches
   // the update status in the background on each entry: hydrate from the cache
@@ -179,6 +202,50 @@ export function PluginsSection() {
 
   useEffect(() => {
     void refresh();
+
+    /** Install one update: mark it active, show its spinner, fire the command.
+     *  The command returns before the download does — completion arrives
+     *  through events (plugins-changed on success, plugin-update-failed on
+     *  failure). Plain functions so the pair can call each other. */
+    function beginUpdate(entry: QueuedUpdate) {
+      activeUpdateRef.current = entry;
+      setUpdatingIds((prev) =>
+        prev.includes(entry.pluginId) ? prev : [...prev, entry.pluginId],
+      );
+      setUpdateProgress((prev) => ({
+        ...prev,
+        [entry.pluginId]: { received: 0, total: null },
+      }));
+      setError(null);
+      invoke("plugin_update", {
+        plugin_id: entry.pluginId,
+        latest_version: entry.target,
+      }).catch((e) => {
+        // Command-level rejection (rare — IPC failure): the same finish path
+        // as a failed download, so a batch keeps moving.
+        finishActiveUpdate(e instanceof Error ? e.message : String(e));
+      });
+    }
+    beginUpdateRef.current = beginUpdate;
+
+    /** Retire the active update (null message = success) and start the next
+     *  queued one. A failed update doesn't abort an Update-all batch: the
+     *  error line reports it and the remaining plugins still install. */
+    function finishActiveUpdate(message: string | null) {
+      const active = activeUpdateRef.current;
+      activeUpdateRef.current = null;
+      if (!active) return;
+      if (message) setError(`Updating ${active.pluginId} failed: ${message}`);
+      setUpdatingIds((prev) => prev.filter((id) => id !== active.pluginId));
+      clearUpdateProgress(active.pluginId);
+      const next = updateQueueRef.current.shift();
+      if (next) {
+        beginUpdate(next);
+      } else {
+        updateAllTotalRef.current = 0;
+      }
+    }
+
     const un = listen<PluginInfo[]>("plugins-changed", (e) => {
       setPlugins(e.payload);
       setPendingRestart(true);
@@ -191,10 +258,18 @@ export function PluginsSection() {
         importRef.current = false;
         setImporting(false);
       }
-      // An update's import lands through the same broadcast: drop the
-      // spinner, and retire any "newer version" badge the update satisfied.
-      setUpdatingId(null);
-      setUpdateProgress({});
+      // An update's import lands through this broadcast: complete the active
+      // update only when the target plugin's version actually changed — an
+      // unrelated broadcast (a toggle from another window) must not retire an
+      // in-flight download. Then the queue controller starts the next one.
+      const active = activeUpdateRef.current;
+      if (active) {
+        const updated = e.payload.find((p) => p.id === active.pluginId);
+        if (updated && updated.version !== active.fromVersion) {
+          finishActiveUpdate(null);
+        }
+      }
+      // Retire any "newer version" badge the update satisfied.
       setUpdates((prev) => {
         const next = { ...prev };
         let changed = false;
@@ -222,9 +297,11 @@ export function PluginsSection() {
     const unFailed = listen<UpdateFailedPayload>(
       "plugin-update-failed",
       (e) => {
-        setUpdatingId((cur) => (cur === e.payload.pluginId ? null : cur));
-        clearUpdateProgress(e.payload.pluginId);
-        setError(`Updating ${e.payload.pluginId} failed: ${e.payload.message}`);
+        // Only the active update can fail here (queued entries haven't
+        // started downloading); ignore anything else, e.g. a stale event.
+        if (activeUpdateRef.current?.pluginId === e.payload.pluginId) {
+          finishActiveUpdate(e.payload.message);
+        }
       },
     );
     return () => {
@@ -358,6 +435,19 @@ export function PluginsSection() {
             .includes(q),
         );
 
+  // Plugins with an available release right now (drives the Update all
+  // button: shown from two updates up, where clicking rows one by one stops
+  // being reasonable).
+  const updateAllCount = plugins.filter((p) => updates[p.id] !== undefined)
+    .length;
+  // Update-all label: batch progress ("Updating 2/3…") while a batch runs,
+  // the plain call-to-action with the count otherwise.
+  const updateAllTotal = updateAllTotalRef.current;
+  const updateAllLabel =
+    updateAllTotal > 0 && updatingIds.length > 0
+      ? `Updating ${Math.min(updateAllTotal - updatingIds.length + 1, updateAllTotal)}/${updateAllTotal}…`
+      : `Update all (${updateAllCount})`;
+
   return (
     <SectionCard
       title="Plugins"
@@ -379,13 +469,9 @@ export function PluginsSection() {
           </Button>
         </div>
       )}
-      {error && (
-        <p className="st-hint" style={{ color: "#e5484d" }}>
-          {error}
-        </p>
-      )}
-      {/* Toolbar: search beside the import/restore actions. Wraps on narrow
-          windows instead of cramming the card head. */}
+      {error && <p className="st-hint st-plugins-error">{error}</p>}
+      {/* Toolbar: search beside the update-all/import/restore actions. Wraps
+          on narrow windows instead of cramming the card head. */}
       <div className="st-plugins-toolbar">
         {plugins.length > 0 && (
           <div className="st-search">
@@ -407,6 +493,16 @@ export function PluginsSection() {
               </button>
             )}
           </div>
+        )}
+        {updateAllCount > 1 && (
+          <Button
+            variant="primary"
+            disabled={importing || restoring || updatingIds.length > 0}
+            onClick={startUpdateAll}
+            title={`Install every available plugin update (${updateAllCount} plugins)`}
+          >
+            {updateAllLabel}
+          </Button>
         )}
         <input
           ref={fileInputRef}
@@ -446,100 +542,103 @@ export function PluginsSection() {
         </p>
       ) : (
         <div className="plugin-list">
-          {filtered.map((p) => (
-            <div
-              key={p.id}
-              className={`plugin-row${p.enabled ? "" : " plugin-row-disabled"}`}
-            >
-              <div className="plugin-info">
-                <div className="plugin-title">
-                  <span className="plugin-name">{p.name}</span>
-                  <span className="plugin-version">v{p.version}</span>
-                  {updates[p.id] && (
-                    <span
-                      className="st-card-badge plugin-badge-update"
-                      title={`Newest release: v${updates[p.id]}`}
-                    >
-                      update → v{updates[p.id]}
-                    </span>
+          {filtered.map((p) => {
+            const updating = updatingIds.includes(p.id);
+            return (
+              <div
+                key={p.id}
+                className={`plugin-row${p.enabled ? "" : " plugin-row-disabled"}${updating ? " plugin-row-updating" : ""}`}
+              >
+                <div className="plugin-info">
+                  <div className="plugin-title">
+                    <span className="plugin-name">{p.name}</span>
+                    <span className="plugin-version">v{p.version}</span>
+                    {updates[p.id] && (
+                      <span
+                        className="st-card-badge plugin-badge-update"
+                        title={`Newest release: v${updates[p.id]}`}
+                      >
+                        update → v{updates[p.id]}
+                      </span>
+                    )}
+                    {p.bundled && (
+                      <span
+                        className="st-card-badge"
+                        title="Ships with the app — can be restored after Delete"
+                      >
+                        bundled
+                      </span>
+                    )}
+                    {p.hasBackend && (
+                      <span
+                        className={`st-card-badge${p.backendLoaded ? "" : " plugin-badge-warn"}`}
+                      >
+                        {p.backendLoaded ? "backend loaded" : "backend off"}
+                      </span>
+                    )}
+                  </div>
+                  {p.description && (
+                    <div className="plugin-desc">{p.description}</div>
                   )}
-                  {p.bundled && (
-                    <span
-                      className="st-card-badge"
-                      title="Ships with the app — can be restored after Delete"
-                    >
-                      bundled
-                    </span>
+                  {p.permissions.length > 0 && (
+                    <div className="plugin-perms">
+                      {p.permissions.map((perm) => (
+                        <span key={perm} className="plugin-perm">
+                          {perm}
+                        </span>
+                      ))}
+                    </div>
                   )}
-                  {p.hasBackend && (
-                    <span
-                      className={`st-card-badge${p.backendLoaded ? "" : " plugin-badge-warn"}`}
-                    >
-                      {p.backendLoaded ? "backend loaded" : "backend off"}
-                    </span>
+                  {p.loadError && (
+                    <div className="plugin-error" role="alert">
+                      Backend failed to load: {p.loadError}
+                    </div>
                   )}
                 </div>
-                {p.description && (
-                  <div className="plugin-desc">{p.description}</div>
-                )}
-                {p.permissions.length > 0 && (
-                  <div className="plugin-perms">
-                    {p.permissions.map((perm) => (
-                      <span key={perm} className="plugin-perm">
-                        {perm}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {p.loadError && (
-                  <div className="plugin-error" role="alert">
-                    Backend failed to load: {p.loadError}
-                  </div>
-                )}
-              </div>
-              <div style={{ display: "flex", gap: 6 }}>
-                {updates[p.id] && (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={updatingId !== null}
-                    aria-label={`Update ${p.name} to v${updates[p.id]}`}
-                    onClick={() => void startUpdate(p, updates[p.id])}
+                <div className="plugin-actions">
+                  {updates[p.id] && (
+                    <Button
+                      variant="primary"
+                      disabled={updatingIds.length > 0}
+                      aria-label={`Update ${p.name} to v${updates[p.id]}`}
+                      onClick={() => startUpdate(p, updates[p.id])}
+                    >
+                      {updating
+                        ? activeUpdateRef.current?.pluginId === p.id
+                          ? updateButtonLabel(updateProgress[p.id])
+                          : "Queued…"
+                        : "Update"}
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    disabled={busy === p.id}
+                    aria-label={`${p.enabled ? "Disable" : "Enable"} ${p.name}`}
+                    onClick={() => void toggle(p)}
                   >
-                    {updatingId === p.id
-                      ? updateButtonLabel(updateProgress[p.id])
-                      : "Update"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={busy === p.id}
-                  aria-label={`${p.enabled ? "Disable" : "Enable"} ${p.name}`}
-                  onClick={() => void toggle(p)}
-                >
-                  {busy === p.id ? "…" : p.enabled ? "Disable" : "Enable"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  disabled={deleting === p.id}
-                  aria-label={`Delete ${p.name}`}
-                  onClick={() => setPendingDelete(p)}
-                >
-                  {deleting === p.id ? "…" : "Delete"}
-                </button>
+                    {busy === p.id ? "…" : p.enabled ? "Disable" : "Enable"}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    disabled={deleting === p.id}
+                    aria-label={`Delete ${p.name}`}
+                    onClick={() => setPendingDelete(p)}
+                  >
+                    {deleting === p.id ? "…" : "Delete"}
+                  </Button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
       <p className="st-hint">
         Changes apply immediately in the open windows, so you can toggle or
         remove several plugins before resetting. Fully unloading a Rust backend
         needs an app restart. Imported plugins are copied into the app data
-        directory. Plugins whose manifest declares an update URL show an
-        Update button when a newer release is available.
+        directory. Plugins whose manifest declares an update URL show an Update
+        button when a newer release is available, and Update all installs every
+        available release one after another.
       </p>
 
       {pendingDelete && (
