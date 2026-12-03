@@ -203,8 +203,13 @@ pub fn run() {
             click_through::windowing_backend,
             click_through::set_click_through_exclusions,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<plugin_host::PluginHostState>().shutdown_backends();
+            }
+        });
 }
 
 #[tauri::command(rename_all = "snake_case")]
