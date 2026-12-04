@@ -45,8 +45,8 @@ pub struct BackendInstance {
     /// resolves against these modules).
     _sidecars: Vec<Library>,
     vtable: VTable,
-    instance: InstancePtr,
-    _bridge: super::bridge::BridgeHandle,
+    instance: Option<InstancePtr>,
+    _bridge: Option<super::bridge::BridgeHandle>,
 }
 
 struct VTable {
@@ -60,7 +60,7 @@ impl Drop for BackendInstance {
     fn drop(&mut self) {
         // Called at process teardown (backends are never unloaded while the
         // app runs). Giving shutdown a chance is best-effort.
-        (self.vtable.destroy)(self.instance.0);
+        self.shutdown();
     }
 }
 
@@ -277,17 +277,25 @@ impl BackendInstance {
             _lib: lib,
             _sidecars: sidecar_libs,
             vtable,
-            instance: InstancePtr(instance),
-            _bridge: bridge_state,
+            instance: Some(InstancePtr(instance)),
+            _bridge: Some(bridge_state),
         })
     }
 
-    /// Ask the backend for its current tool definitions. Queried live so
-    /// dynamic tool sets (e.g. an MCP plugin whose servers connect or stop)
-    /// stay current; runs serialized under the host's state mutex like
-    /// `call`, so `&mut self` FFI safety holds.
+    /// Destroy at most once while library and bridge are still alive.
+    /// Synchronous plugin destruction has no host-enforced time bound.
+    pub fn shutdown(&mut self) {
+        if let Some(instance) = self.instance.take() {
+            (self.vtable.destroy)(instance.0);
+        }
+    }
+
+    /// Query live tools, serialized by the backend mutex. Empty after shutdown.
     pub fn tools(&self) -> Vec<companion_plugin_sdk::ToolDef> {
-        let raw = (self.vtable.tools)(self.instance.0);
+        let Some(instance) = self.instance.as_ref() else {
+            return Vec::new();
+        };
+        let raw = (self.vtable.tools)(instance.0);
         if raw.is_null() {
             return Vec::new();
         }
@@ -301,8 +309,9 @@ impl BackendInstance {
     /// `"null"` for no payload). Returns the `value` half of the plugin's
     /// result envelope.
     pub fn call(&self, method: &str, payload_json: &str) -> Result<Value, String> {
+        let instance = self.instance.as_ref().ok_or("plugin backend has shut down")?;
         let raw = (self.vtable.handle)(
-            self.instance.0,
+            instance.0,
             method.as_ptr(),
             method.len(),
             payload_json.as_ptr(),
@@ -325,5 +334,72 @@ impl BackendInstance {
                 .unwrap_or("unknown plugin error")
                 .to_string())
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(super) mod lifecycle_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    pub struct Counts {
+        pub calls: AtomicUsize,
+        pub tools: AtomicUsize,
+        pub destroyed: AtomicUsize,
+    }
+    struct Fake {
+        counts: Arc<Counts>,
+        on_destroy: Option<Box<dyn FnOnce() + Send>>,
+    }
+    extern "C" fn handle(p: *mut c_void, _: *const u8, _: usize, _: *const u8, _: usize) -> RawBuffer {
+        let fake = unsafe { &*(p as *const Fake) };
+        fake.counts.calls.fetch_add(1, Ordering::SeqCst);
+        RawBuffer::from_vec(br#"{"ok":true,"value":"synthetic"}"#.to_vec())
+    }
+    extern "C" fn tools(p: *mut c_void) -> RawBuffer {
+        let fake = unsafe { &*(p as *const Fake) };
+        fake.counts.tools.fetch_add(1, Ordering::SeqCst);
+        RawBuffer::from_vec(b"[]".to_vec())
+    }
+    extern "C" fn destroy(p: *mut c_void) {
+        let mut fake = unsafe { Box::from_raw(p as *mut Fake) };
+        fake.counts.destroyed.fetch_add(1, Ordering::SeqCst);
+        // Test callbacks record evidence only; no panic crosses the C ABI.
+        if let Some(callback) = fake.on_destroy.take() { callback(); }
+    }
+    extern "C" fn free(raw: RawBuffer) { unsafe { drop(Vec::from_raw_parts(raw.ptr, raw.len, raw.cap)); } }
+
+    pub fn fake(counts: Arc<Counts>, on_destroy: Option<Box<dyn FnOnce() + Send>>) -> BackendInstance {
+        BackendInstance {
+            _lib: libloading::os::unix::Library::this().into(),
+            _sidecars: Vec::new(),
+            vtable: VTable { handle, tools, destroy, free_buffer: free },
+            instance: Some(InstancePtr(Box::into_raw(Box::new(Fake { counts, on_destroy })) as *mut c_void)),
+            _bridge: None,
+        }
+    }
+
+    #[test]
+    fn shutdown_once_rejects_late_ffi_and_drop_is_idempotent() {
+        let counts = Arc::new(Counts::default());
+        let mut backend = fake(counts.clone(), None);
+        assert_eq!(backend.call("read", "{}"), Ok(Value::String("synthetic".into())));
+        assert!(backend.tools().is_empty());
+        backend.shutdown();
+        backend.shutdown();
+        assert!(backend.call("read", "{}").unwrap_err().contains("shut down"));
+        assert!(backend.tools().is_empty());
+        drop(backend);
+        assert_eq!(counts.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.tools.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.destroyed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn drop_without_explicit_shutdown_destroys_once() {
+        let counts = Arc::new(Counts::default());
+        drop(fake(counts.clone(), None));
+        assert_eq!(counts.destroyed.load(Ordering::SeqCst), 1);
     }
 }
