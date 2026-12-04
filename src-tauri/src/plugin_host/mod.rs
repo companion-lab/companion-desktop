@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
@@ -42,11 +44,16 @@ const BACKEND_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
 fn lock_backend_for_call<'a>(
     backend: &'a Mutex<dylib::BackendInstance>,
     plugin_id: &str,
+    closing: &AtomicBool,
 ) -> Result<MutexGuard<'a, dylib::BackendInstance>, String> {
     let deadline = Instant::now() + BACKEND_LOCK_WAIT;
     loop {
+        if closing.load(Ordering::Acquire) { return Err("plugin host is shutting down".into()); }
         match backend.try_lock() {
-            Ok(guard) => return Ok(guard),
+            Ok(guard) => {
+                if closing.load(Ordering::Acquire) { return Err("plugin host is shutting down".into()); }
+                return Ok(guard);
+            },
             Err(TryLockError::Poisoned(_)) => {
                 return Err(format!("plugin {plugin_id} backend mutex poisoned"));
             }
@@ -74,6 +81,7 @@ pub struct PluginHostState {
 }
 
 struct HostInner {
+    closing: AtomicBool,
     app: AppHandle,
     app_data_dir: PathBuf,
     /// Bundled feature packages shipped with the app (release builds). None
@@ -292,6 +300,7 @@ pub fn init_state(app: &AppHandle) -> PluginHostState {
     );
     PluginHostState {
         inner: Arc::new(HostInner {
+            closing: AtomicBool::new(false),
             app: app.clone(),
             app_data_dir,
             bundled_dir,
@@ -482,7 +491,45 @@ fn save_removed(app_data_dir: &Path, removed: &HashSet<String>) -> Result<(), St
     std::fs::write(app_data_dir.join(REMOVED_FILE), json).map_err(|e| e.to_string())
 }
 
+/// Detach every backend before invoking any plugin code. Bridge callbacks may
+/// take shared state; dependency calls during destruction deliberately fail.
+fn detach_backends(shared: &Mutex<SharedState>) -> Vec<Arc<Mutex<dylib::BackendInstance>>> {
+    let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    shared.plugins.iter_mut().filter_map(|plugin| plugin.backend.take()).collect()
+}
+
+/// The deadline bounds mutex wait only. Once acquired, destroy is synchronous
+/// and can run indefinitely. Never unload an instance while another Arc calls it.
+fn shutdown_backend_at_deadline(backend: &Mutex<dylib::BackendInstance>, deadline: Instant) -> bool {
+    loop {
+        match backend.try_lock() {
+            Ok(mut instance) => { instance.shutdown(); return true; }
+            Err(TryLockError::Poisoned(poisoned)) => {
+                poisoned.into_inner().shutdown(); return true;
+            }
+            Err(TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline { return false; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 impl PluginHostState {
+    /// Detach backends while managed state is still alive. The AppHandle held
+    /// by bridge/state can keep normal Drop from running at application exit.
+    pub fn shutdown_backends(&self) {
+        if self.inner.closing.swap(true, Ordering::AcqRel) { return; }
+        let backends = detach_backends(&self.inner.shared);
+        let deadline = Instant::now() + Duration::from_secs(35);
+        for backend in backends {
+            if !shutdown_backend_at_deadline(&backend, deadline) {
+                eprintln!("[plugins] shutdown: backend call did not drain before lock-wait deadline");
+            }
+        }
+    }
+
+
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, SharedState>, String> {
         self.inner.shared.lock().map_err(|e| e.to_string())
     }
@@ -530,6 +577,7 @@ impl PluginHostState {
     /// backend handle — the FFI call itself runs under the backend's own
     /// mutex, so a slow plugin never blocks calls to other plugins.
     pub fn call(&self, plugin_id: &str, method: &str, payload: &Value) -> Result<Value, String> {
+        if self.inner.closing.load(Ordering::Acquire) { return Err("plugin host is shutting down".into()); }
         let backend = {
             let inner = self.lock()?;
             let plugin = inner
@@ -556,7 +604,7 @@ impl PluginHostState {
                 .clone()
                 .ok_or_else(|| format!("plugin {plugin_id} has no backend loaded"))?
         };
-        let backend = lock_backend_for_call(&backend, plugin_id)?;
+        let backend = lock_backend_for_call(&backend, plugin_id, &self.inner.closing)?;
         backend.call(method, &payload.to_string())
     }
 
@@ -597,6 +645,7 @@ impl PluginHostState {
     /// snapshotted under the shared lock, then queried one by one — a busy
     /// plugin delays its own entry, not everyone else's.
     pub fn list_tools(&self) -> Vec<PluginToolInfo> {
+        if self.inner.closing.load(Ordering::Acquire) { return Vec::new(); }
         let backends: Vec<(String, Arc<Mutex<dylib::BackendInstance>>)> = {
             let inner = match self.lock() {
                 Ok(inner) => inner,
@@ -614,8 +663,8 @@ impl PluginHostState {
         };
         let mut tools: Vec<PluginToolInfo> = Vec::new();
         for (plugin_id, backend) in &backends {
-            let Ok(backend) = backend.lock() else {
-                eprintln!("[plugins:{plugin_id}] backend mutex poisoned; skipping tools");
+            let Ok(backend) = lock_backend_for_call(backend, plugin_id, &self.inner.closing) else {
+                eprintln!("[plugins:{plugin_id}] backend unavailable; skipping tools");
                 continue;
             };
             for tool in backend.tools() {
@@ -1473,5 +1522,58 @@ mod capability_registry_tests {
         let clone = reg.clone();
         reg.provide("vision", "vision.capture").unwrap();
         assert_eq!(clone.owner("vision.capture").as_deref(), Some("vision"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod shutdown_lifecycle_tests {
+    use super::*;
+    use super::dylib::lifecycle_tests::{fake, Counts};
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn busy_backend_is_kept_alive_and_queued_calls_reject_shutdown() {
+        let counts = Arc::new(Counts::default());
+        let backend = Arc::new(Mutex::new(fake(counts.clone(), None)));
+        let held = backend.lock().unwrap();
+        let closing = Arc::new(AtomicBool::new(false));
+        let worker_backend = backend.clone();
+        let worker_closing = closing.clone();
+        let worker = std::thread::spawn(move || lock_backend_for_call(&worker_backend, "synthetic", &worker_closing).is_err());
+        closing.store(true, Ordering::Release);
+        assert!(!shutdown_backend_at_deadline(&backend, Instant::now() + Duration::from_millis(20)));
+        assert_eq!(counts.destroyed.load(Ordering::SeqCst), 0);
+        assert!(worker.join().unwrap());
+        drop(held);
+        assert!(shutdown_backend_at_deadline(&backend, Instant::now()));
+        drop(backend);
+        assert_eq!(counts.destroyed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn all_backends_detach_before_destroy_and_shared_lock_is_released() {
+        let shared = Arc::new(Mutex::new(SharedState { plugins: Vec::new(), config: BTreeMap::new(), tool_config: BTreeMap::new() }));
+        let observed = Arc::new(AtomicUsize::new(0));
+        let counts = Arc::new(Counts::default());
+        for id in ["synthetic-a", "synthetic-b"] {
+            let callback_shared = shared.clone();
+            let callback_observed = observed.clone();
+            let backend = fake(counts.clone(), Some(Box::new(move || {
+                if let Ok(guard) = callback_shared.try_lock() {
+                    if guard.plugins.iter().all(|p| p.backend.is_none()) {
+                        callback_observed.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            })));
+            shared.lock().unwrap().plugins.push(LoadedPlugin {
+                manifest: serde_json::from_value(serde_json::json!({"id":id,"name":id,"version":"0"})).unwrap(),
+                dir: PathBuf::new(), backend: Some(Arc::new(Mutex::new(backend))), load_error: None,
+            });
+        }
+        let detached = detach_backends(&shared);
+        assert!(detach_backends(&shared).is_empty());
+        for backend in detached { assert!(shutdown_backend_at_deadline(&backend, Instant::now())); }
+        assert_eq!(observed.load(Ordering::SeqCst), 2);
+        assert_eq!(counts.destroyed.load(Ordering::SeqCst), 2);
     }
 }
