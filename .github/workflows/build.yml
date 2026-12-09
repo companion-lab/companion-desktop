@@ -33,13 +33,13 @@ concurrency:
 env:
   # Pinned release tag per bundled plugin repo (companion-lab/companion-plugin-<id>).
   PLUGIN_VERSIONS: |
-    alarms=v0.7.3
-    calendar=v0.7.3
-    chat=v0.7.3
-    mcp=v0.7.3
-    stt=v0.7.3
-    tts=v0.7.3
-    vrm=v0.7.3
+    alarms=v0.7.4
+    calendar=v0.7.4
+    chat=v0.7.4
+    mcp=v0.7.4
+    stt=v0.7.4
+    tts=v0.7.4
+    vrm=v0.7.4
 
 jobs:
   build:
