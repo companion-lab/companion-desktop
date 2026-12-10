@@ -35,9 +35,9 @@ env:
   PLUGIN_VERSIONS: |
     alarms=v0.7.4
     calendar=v0.7.4
-    chat=v0.7.4
+    chat=v0.7.5
     mcp=v0.7.4
-    stt=v0.7.4
+    stt=v0.7.5
     tts=v0.7.4
     vrm=v0.7.4
 

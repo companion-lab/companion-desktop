@@ -1,6 +1,6 @@
 [package]
 name = "companion"
-version = "0.7.4"
+version = "0.7.5"
 description = "VRM desktop companion"
 authors = ["Companion Lab"]
 license = "MIT"
