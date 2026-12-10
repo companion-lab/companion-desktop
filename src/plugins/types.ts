@@ -248,6 +248,15 @@ export type SttEngine = {
   shouldSend: (text: string) => boolean;
 };
 
+/** Raw microphone capture for speech-to-speech engines (e.g. Gemini Live):
+ *  mono float samples in [-1, 1] at the reported sample rate. */
+export type RawCapture = {
+  start: () => Promise<void>;
+  /** Next queued chunk; empty samples when nothing new arrived. */
+  take: () => Promise<{ samples: number[]; sample_rate: number }>;
+  stop: () => Promise<void>;
+};
+
 /** A speech-to-text provider a voice plugin publishes. */
 export type SttProvider = {
   id: string;
@@ -259,6 +268,9 @@ export type SttProvider = {
   ) => SttEngine;
   setSuppress: (suppress: boolean) => void | Promise<void>;
   micEnergy: () => Promise<number>;
+  /** Optional (host feature): raw mic PCM capture for speech-to-speech
+   *  engines. Probe before use on older STT plugins. */
+  createRawCapture?: () => RawCapture | null;
 };
 
 /** Host service registry access: publish or consume capability providers. */
