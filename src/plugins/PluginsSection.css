@@ -1,0 +1,474 @@
+/* Plugins settings tab: toolbar, grouped plugin cards, update progress and
+   the deferred-reset banner. Tokens come from settings.css (:root); this file
+   is imported by PluginsSection. */
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+/* Row 1: the search line. Row 2: the action bar. */
+.st-plugins-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.st-plugins-toolbar .st-search {
+  flex: 1 1 100%;
+}
+
+/* Check button + its status stay together wherever the row wraps. */
+.plugin-check-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.plugin-check-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.plugin-check-status::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+.plugin-check-failed {
+  color: var(--danger);
+}
+
+.plugin-check-failed::before {
+  background: var(--danger);
+}
+
+.st-plugins-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+/* ── Deferred-reset banner ───────────────────────────────────────────── */
+.st-plugins-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(251, 113, 133, 0.3);
+  background: var(--danger-subtle);
+  border-radius: var(--radius-md);
+}
+
+.st-plugins-pending-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.st-plugins-pending-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.st-plugins-pending-text strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* ── Error banner ───────────────────────────────────────────────────── */
+.st-plugins-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  background: var(--danger-subtle);
+  border-radius: var(--radius-md);
+  color: #fda4af;
+  font-size: 12px;
+}
+
+.st-plugins-error-dismiss {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.st-plugins-error-dismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Search field ───────────────────────────────────────────────────── */
+.st-search {
+  position: relative;
+}
+
+.st-search input {
+  padding-right: 34px !important;
+}
+
+.st-search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.st-search-clear:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+}
+
+.st-search-clear:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* ── Grouped list ───────────────────────────────────────────────────── */
+.plugin-group {
+  margin-bottom: 18px;
+}
+
+.plugin-group:last-child {
+  margin-bottom: 0;
+}
+
+.plugin-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+
+.plugin-group-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.plugin-group-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── Plugin card ────────────────────────────────────────────────────── */
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+  transition: background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+}
+
+.plugin-row:hover {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--border-card);
+}
+
+/* Inactive plugin: dimmed, so enabled plugins stand out. The switch stays
+   fully visible and interactive. */
+.plugin-row-disabled {
+  opacity: 0.62;
+}
+
+.plugin-row-disabled:hover {
+  opacity: 0.85;
+}
+
+.plugin-row-disabled .plugin-desc,
+.plugin-row-disabled .plugin-meta {
+  opacity: 0.8;
+}
+
+/* Row whose update is downloading or queued. */
+.plugin-row-updating {
+  border-color: rgba(125, 211, 252, 0.35);
+}
+
+/* Backend failed to load: red accent so it reads as actionable. */
+.plugin-row-error {
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.05);
+}
+
+/* Enabled/disabled/error dot beside the plugin name. */
+.plugin-status-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.plugin-status-dot-on {
+  background: #4ade80;
+}
+
+.plugin-status-dot-error {
+  background: var(--danger);
+}
+
+.plugin-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.plugin-version {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.plugin-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+
+.plugin-perm {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+
+.plugin-backend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.plugin-backend::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+.plugin-backend-off {
+  color: #fbbf24;
+}
+
+.plugin-backend-off::before {
+  background: #fbbf24;
+}
+
+.plugin-badge-update {
+  color: #7dd3fc;
+  border-color: rgba(125, 211, 252, 0.35);
+}
+
+.plugin-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #f87171;
+}
+
+/* ── Update progress ───────────────────────────────────────────────── */
+.plugin-progress {
+  position: relative;
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.plugin-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.2s ease;
+}
+
+.plugin-progress-indeterminate {
+  width: 35%;
+  animation: plugin-progress-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes plugin-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* ── Actions ───────────────────────────────────────────────────────── */
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.plugin-more {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.plugin-more:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+}
+
+.plugin-more:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* ── Loading skeleton ──────────────────────────────────────────────── */
+.plugin-skeleton {
+  height: 64px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03),
+    rgba(255, 255, 255, 0.07),
+    rgba(255, 255, 255, 0.03)
+  );
+  background-size: 200% 100%;
+  animation: plugin-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes plugin-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ── Narrow windows ────────────────────────────────────────────────── */
+@media (max-width: 560px) {
+  .st-plugins-pending {
+    flex-wrap: wrap;
+  }
+
+  .plugin-row {
+    flex-wrap: wrap;
+  }
+
+  .plugin-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-skeleton,
+  .plugin-progress-indeterminate {
+    animation: none;
+  }
+}

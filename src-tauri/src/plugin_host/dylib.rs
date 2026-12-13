@@ -13,6 +13,7 @@ use std::sync::Arc;
 use companion_plugin_sdk::{HostBridge, RawBuffer, ABI_VERSION};
 use libloading::Library;
 use serde_json::Value;
+use tauri::Manager;
 
 use super::bridge;
 
@@ -64,6 +65,35 @@ impl Drop for BackendInstance {
     }
 }
 
+/// Platform library names a package might carry for `plugin_id`, most
+/// specific first. Plugin ids use hyphens (`desktop-control`) while Cargo
+/// crate/lib names use underscores (`libdesktop_control_backend.so`), so both
+/// spellings are tried.
+fn candidate_names(plugin_id: &str) -> Vec<String> {
+    let ext = std::env::consts::DLL_EXTENSION;
+    let prefix = std::env::consts::DLL_PREFIX;
+    let ids = [plugin_id.to_string(), plugin_id.replace('-', "_")];
+    let mut candidates = Vec::new();
+    let mut push = |name: String| {
+        if !candidates.contains(&name) {
+            candidates.push(name);
+        }
+    };
+    // Platform-default names.
+    for id in &ids {
+        push(format!("{prefix}{id}_backend.{ext}"));
+        push(format!("{id}_backend.{ext}"));
+    }
+    // Cross-platform fallbacks (in case a manifest ships a macOS name on
+    // Windows/Linux or vice versa).
+    for id in &ids {
+        for (p, e) in [("lib", "dylib"), ("lib", "so"), ("", "dll")] {
+            push(format!("{p}{id}_backend.{e}"));
+        }
+    }
+    candidates
+}
+
 /// Resolve the library file to load. Prefers the manifest's named path; if it
 /// doesn't exist, tries platform-appropriate names derived from `plugin_id`.
 /// This keeps manifests portable across macOS/Linux/Windows.
@@ -74,30 +104,110 @@ fn resolve_library_path(primary: &Path, plugin_id: &str) -> Result<PathBuf, Stri
             .map_err(|e| format!("canonicalize: {e}"));
     }
     let dir = primary.parent().unwrap_or_else(|| Path::new("."));
-    // Platform-default candidates, most specific first.
-    let ext = std::env::consts::DLL_EXTENSION;
-    let prefix = std::env::consts::DLL_PREFIX;
-    let mut candidates: Vec<String> = vec![
-        format!("{prefix}{}_backend.{}", plugin_id, ext),
-        format!("{}_backend.{}", plugin_id, ext),
-    ];
-    // Cross-platform fallbacks (in case a manifest ships a macOS name on
-    // Windows/Linux or vice versa).
-    for (p, e) in [("lib", "dylib"), ("lib", "so"), ("", "dll")] {
-        let name = format!("{}{}_backend.{}", p, plugin_id, e);
-        if !candidates.contains(&name) {
-            candidates.push(name);
-        }
-    }
-    for c in &candidates {
-        let p = dir.join(c);
+    let mut tried = vec![primary.display().to_string()];
+    for c in candidate_names(plugin_id) {
+        let p = dir.join(&c);
         if p.exists() {
             return p
                 .canonicalize()
                 .map_err(|e| format!("canonicalize: {e}"));
         }
+        tried.push(p.display().to_string());
     }
-    Err(format!("no library found in {}", dir.display()))
+    // Last resort: any backend library for this platform in the package.
+    // Covers artifacts whose crate name can't be derived from the id and
+    // versioned Linux sonames (`libfoo.so.1`).
+    let ext = std::env::consts::DLL_EXTENSION;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let platform_match = if ext == "so" {
+                name.contains(".so")
+            } else {
+                name.ends_with(&format!(".{ext}"))
+            };
+            if platform_match && name.contains("_backend") {
+                return entry
+                    .path()
+                    .canonicalize()
+                    .map_err(|e| format!("canonicalize: {e}"));
+            }
+        }
+    }
+    Err(format!(
+        "no library found in {} (tried: {})",
+        dir.display(),
+        tried.join(", ")
+    ))
+}
+
+/// Binary container of a shipped backend library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LibraryFormat {
+    Elf,
+    MachO,
+    Pe,
+    Unknown,
+}
+
+impl LibraryFormat {
+    fn label(self) -> &'static str {
+        match self {
+            LibraryFormat::Elf => "Linux/ELF",
+            LibraryFormat::MachO => "macOS/Mach-O",
+            LibraryFormat::Pe => "Windows/PE",
+            LibraryFormat::Unknown => "unrecognized",
+        }
+    }
+}
+
+fn detect_format(path: &Path) -> LibraryFormat {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return LibraryFormat::Unknown;
+    };
+    if file.read_exact(&mut magic).is_err() {
+        return LibraryFormat::Unknown;
+    }
+    match magic {
+        [0x7f, b'E', b'L', b'F'] => LibraryFormat::Elf,
+        // Thin Mach-O (both endiannesses) and fat/universal binaries.
+        [0xcf, 0xfa, 0xed, 0xfe]
+        | [0xfe, 0xed, 0xfa, 0xcf]
+        | [0xca, 0xfe, 0xba, 0xbe] => LibraryFormat::MachO,
+        [b'M', b'Z', ..] => LibraryFormat::Pe,
+        _ => LibraryFormat::Unknown,
+    }
+}
+
+fn host_format() -> LibraryFormat {
+    if cfg!(target_os = "macos") {
+        LibraryFormat::MachO
+    } else if cfg!(windows) {
+        LibraryFormat::Pe
+    } else {
+        LibraryFormat::Elf
+    }
+}
+
+/// Reject a package built for another OS before `dlopen` produces an opaque
+/// "invalid ELF header" / "not a mach-o file" error. Users routinely pick the
+/// wrong release asset because the zips differ only by a platform suffix.
+fn ensure_platform_format(path: &Path) -> Result<(), String> {
+    let format = detect_format(path);
+    let expected = host_format();
+    if format == LibraryFormat::Unknown || format == expected {
+        return Ok(());
+    }
+    Err(format!(
+        "plugin package contains a {} library ({}), but this host runs {}; \
+         install the {} build of the plugin",
+        format.label(),
+        path.display(),
+        expected.label(),
+        crate::updater::asset_platform()
+    ))
 }
 
 /// Copy the shared-library sidecars the plugin package ships next to the
@@ -173,16 +283,23 @@ impl BackendInstance {
         // platform-appropriate name so one manifest works everywhere.
         let path = resolve_library_path(library_path, plugin_id)
             .map_err(|e| format!("backend library not found: {}", e))?;
+        ensure_platform_format(&path)?;
         // dlopen dedupes by path for the lifetime of the process: re-importing
         // a plugin rewrites the same library path, and dyld hands back the
         // already-loaded image — the OLD code — so a "reloaded" backend keeps
         // serving stale tools and handlers no matter how many times the zip is
         // replaced (a removed chat tool survives every re-import until the app
         // restarts). Copy the library to a per-load unique path and load that,
-        // so every import maps fresh code. Stale copies are small and die with
-        // the OS temp dir. Backends are never unloaded, so the copy must stay
-        // on disk (lazy page-ins read from it after load).
-        let unique_dir = std::env::temp_dir().join("companion-plugin-libs");
+        // so every import maps fresh code. Backends are never unloaded, so the
+        // copy must stay on disk (lazy page-ins read from it after load).
+        // Prefer the app cache dir over /tmp: hardened Linux setups mount /tmp
+        // noexec (or confine it with SELinux/AppArmor), which makes dlopen of
+        // the copy fail even though the package is fine.
+        let unique_dir = app
+            .path()
+            .app_cache_dir()
+            .map(|d| d.join("companion-plugin-libs"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("companion-plugin-libs"));
         std::fs::create_dir_all(&unique_dir).map_err(|e| e.to_string())?;
         let unique_name = format!(
             "{}-{}-{}",
@@ -401,5 +518,80 @@ pub(super) mod lifecycle_tests {
         let counts = Arc::new(Counts::default());
         drop(fake(counts.clone(), None));
         assert_eq!(counts.destroyed.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "companion-dylib-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_with_magic(dir: &Path, name: &str, magic: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, magic).unwrap();
+        path
+    }
+
+    #[test]
+    fn resolves_underscored_crate_name_from_hyphenated_id() {
+        let dir = temp_dir("resolve");
+        let ext = std::env::consts::DLL_EXTENSION;
+        let expected = dir.join(format!("libdesktop_control_backend.{ext}"));
+        std::fs::write(&expected, b"").unwrap();
+        // Manifest still names the macOS artifact.
+        let primary = dir.join("libdesktop_control_backend.dylib");
+        let resolved = resolve_library_path(&primary, "desktop-control").unwrap();
+        assert_eq!(resolved, expected.canonicalize().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolution_error_lists_candidates() {
+        let dir = temp_dir("missing");
+        let err = resolve_library_path(&dir.join("libx_backend.dylib"), "desktop-control")
+            .unwrap_err();
+        assert!(err.contains("tried:"), "{err}");
+        assert!(err.contains("desktop_control_backend"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn detects_library_containers() {
+        let dir = temp_dir("format");
+        let elf = write_with_magic(&dir, "elf", &[0x7f, b'E', b'L', b'F', 2, 1, 1, 0]);
+        let macho = write_with_magic(&dir, "macho", &[0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
+        let pe = write_with_magic(&dir, "pe", b"MZ\x90\x00");
+        let junk = write_with_magic(&dir, "junk", b"nope");
+        assert_eq!(detect_format(&elf), LibraryFormat::Elf);
+        assert_eq!(detect_format(&macho), LibraryFormat::MachO);
+        assert_eq!(detect_format(&pe), LibraryFormat::Pe);
+        assert_eq!(detect_format(&junk), LibraryFormat::Unknown);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn foreign_platform_library_is_rejected_with_a_hint() {
+        let dir = temp_dir("foreign");
+        let magic: &[u8] = match host_format() {
+            LibraryFormat::MachO => &[0x7f, b'E', b'L', b'F', 2, 1, 1, 0],
+            _ => &[0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0],
+        };
+        let path = write_with_magic(&dir, "backend", magic);
+        let err = ensure_platform_format(&path).unwrap_err();
+        assert!(err.contains("install the"), "{err}");
+        assert!(err.contains(crate::updater::asset_platform()), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

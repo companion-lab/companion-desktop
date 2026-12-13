@@ -657,50 +657,6 @@ body {
   text-transform: uppercase;
 }
 
-/* Plugins tab: search + import/restore toolbar, and the pending-changes
-   banner (deferred reset) */
-.st-plugins-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-/* The search field flexes to fill the row; on narrow windows it wraps to
-   its own full-width line above the buttons. */
-.st-plugins-toolbar .st-search {
-  flex: 1 1 180px;
-}
-
-.st-plugins-pending {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  border: 1px solid rgba(251, 113, 133, 0.3);
-  background: var(--danger-subtle);
-  border-radius: var(--radius-md);
-}
-
-.st-plugins-pending-text {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.st-plugins-pending-text strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-/* Section-level error line (failed import/update/delete/restore). */
-.st-plugins-error {
-  color: var(--danger);
-}
-
 /* Software update (About tab) */
 .st-update-row {
   display: flex;
@@ -1501,9 +1457,7 @@ button:disabled {
   }
 
   .st-update-row,
-  .st-plugins-pending,
   .item-row,
-  .plugin-row,
   .modal-actions {
     flex-wrap: wrap;
   }
@@ -1530,137 +1484,6 @@ button:disabled {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-/* Plugin search (PluginsSection) */
-.st-search {
-  position: relative;
-}
-
-.st-search input {
-  padding-right: 34px !important;
-}
-
-.st-search-clear {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.st-search-clear:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-primary);
-}
-
-.st-search-clear:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 1px;
-}
-
-/* Plugin manager (PluginsSection) */
-.plugin-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.plugin-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.02);
-  transition: background 0.2s ease, border-color 0.2s ease;
-}
-/* Inactive plugin: darker fill, fainter border and dimmed text so enabled
-   plugins stand out; the Enable/Delete buttons stay fully visible. */
-.plugin-row-disabled {
-  background: rgba(0, 0, 0, 0.25);
-  border-color: rgba(255, 255, 255, 0.045);
-}
-.plugin-row-disabled .plugin-info {
-  opacity: 0.55;
-}
-/* Row whose update is downloading or queued: subtle accent border so the
-   active work is visible at a glance. */
-.plugin-row-updating {
-  border-color: rgba(125, 211, 252, 0.35);
-}
-.plugin-info {
-  flex: 1;
-  min-width: 0;
-}
-/* Right-side Update/Enable/Delete buttons: never squeezed by long
-   descriptions, and drop under the info on narrow windows. */
-.plugin-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.plugin-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.plugin-name {
-  font-weight: 600;
-  font-size: 13px;
-}
-.plugin-version {
-  color: var(--text-dim);
-  font-size: 12px;
-}
-.plugin-desc {
-  color: var(--text-dim);
-  font-size: 12px;
-  margin-top: 2px;
-}
-.plugin-perms {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-.plugin-perm {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-dim);
-}
-.plugin-badge-warn {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.35);
-}
-/* "update → vX.Y.Z" badge on a plugin row with a newer release available. */
-.plugin-badge-update {
-  color: #7dd3fc;
-  border-color: rgba(125, 211, 252, 0.35);
-}
-.plugin-error {
-  color: #f87171;
-  font-size: 12px;
-  margin-top: 6px;
 }
 
 /* Web App section (WebAppSection): URL rows with a copy button. Rows sit

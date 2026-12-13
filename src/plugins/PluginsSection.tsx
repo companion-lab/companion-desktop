@@ -1,17 +1,21 @@
-// Settings UI for the plugin system itself: lists discovered plugins with
-// enable/disable, permissions, and load errors; supports importing a plugin
-// from a .zip archive and updating one or all plugins to their newest
-// release. Dogfoods the same contribution API as everything else
+// Settings UI for the plugin system itself: lists discovered plugins in
+// state groups with enable/disable, permissions, and load errors; supports
+// importing a plugin from a .zip archive and updating one or all plugins to
+// their newest release. Dogfoods the same contribution API as everything else
 // (registered in builtin.tsx).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { SectionCard } from "../ui/molecules/SectionCard";
-import { Button } from "../ui/atoms/Button";
+import { Button, Switch } from "../ui/atoms";
 import { ConfirmModal } from "../ui/molecules/ConfirmModal";
+import { ContextMenu } from "../ui/organisms/ContextMenu";
 import { disablePlugins, enablePlugin } from "./host";
+import { groupPlugins } from "./grouping";
 import type { PluginInfo, PluginUpdateInfo } from "./types";
+import "./PluginsSection.css";
 
 // Payloads of the update flow's progress/failure events (Rust mirrors in
 // plugin_host/update.rs).
@@ -36,6 +40,23 @@ const UPDATES_CACHE_KEY = "companion-plugin-updates";
 const UPDATES_CACHE_TTL = 5 * 60 * 1000;
 type UpdatesCache = { checkedAt: number; latest: Record<string, string> };
 
+/** Drop one plugin's entry from the persisted check cache. Called when its
+ *  update lands: without this, a reset remounts the tab, hydrates the stale
+ *  "latest" version and shows the Update button again for an up-to-date
+ *  plugin until the TTL expires. */
+function forgetCachedUpdate(pluginId: string): void {
+  try {
+    const raw = localStorage.getItem(UPDATES_CACHE_KEY);
+    if (!raw) return;
+    const cache = JSON.parse(raw) as UpdatesCache | null;
+    if (!cache?.latest || !(pluginId in cache.latest)) return;
+    delete cache.latest[pluginId];
+    localStorage.setItem(UPDATES_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Storage quirks must not break the update flow.
+  }
+}
+
 /** Button text while a package downloads: percentage when the server sent a
  *  Content-Length, indeterminate spinner text otherwise. Capped at 99% — 100%
  *  is the import landing, signaled by plugins-changed. */
@@ -48,6 +69,15 @@ function updateButtonLabel(
   return "Updating…";
 }
 
+/** Download percentage for the row progress bar, or null when the server
+ *  did not send a Content-Length (indeterminate animation). */
+function updatePercent(
+  progress?: { received: number; total: number | null },
+): number | null {
+  if (!progress?.total) return null;
+  return Math.min(99, Math.round((progress.received / progress.total) * 100));
+}
+
 export function PluginsSection() {
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [query, setQuery] = useState("");
@@ -57,12 +87,27 @@ export function PluginsSection() {
   const [pendingDelete, setPendingDelete] = useState<PluginInfo | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Row overflow menu (Delete lives there instead of a third text button).
+  const [menu, setMenu] = useState<{
+    plugin: PluginInfo;
+    x: number;
+    y: number;
+  } | null>(null);
   // Enable/disable/delete/restore persist immediately and apply to the open
   // windows right away; the reload (both webviews, clean state) is deferred
-  // so several plugins can be changed before one reset.
+  // so several plugins can be changed before one reset. The count is a rough
+  // "how much is waiting" signal for the banner.
   const [pendingRestart, setPendingRestart] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   // plugin id → newest version a check found (only when newer than installed).
   const [updates, setUpdates] = useState<Record<string, string>>({});
+  const [checking, setChecking] = useState(false);
+  // Last check's failure message (null = no failure). The check is otherwise
+  // quiet, which left a missing Update button with no explanation.
+  const [checkError, setCheckError] = useState<string | null>(null);
+  // When a check finished successfully (null = none yet), so an empty result
+  // can say "Up to date" instead of looking like nothing happened.
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
   // Plugins with an update in flight or queued (Update all runs them one at a
   // time; the active one's download progress streams through updateProgress).
   const [updatingIds, setUpdatingIds] = useState<string[]>([]);
@@ -111,9 +156,12 @@ export function PluginsSection() {
   }, []);
 
   /** Background-fetch the newest version of every plugin that declares a
-   *  versionCheckUrl. Runs automatically when the section mounts — no button,
-   *  and failures stay quiet (console only) so a flaky network never nags. */
+   *  versionCheckUrl. Runs automatically when the section mounts, and again
+   *  from the toolbar button; failures stay quiet (console only) so a flaky
+   *  network never nags. */
   const runUpdateCheck = useCallback(async () => {
+    setChecking(true);
+    setCheckError(null);
     try {
       const results = await invoke<PluginUpdateInfo[]>("plugin_check_updates");
       const latest: Record<string, string> = {};
@@ -129,6 +177,7 @@ export function PluginsSection() {
         }
       }
       setUpdates(latest);
+      setCheckedAt(Date.now());
       // Best-effort cache; storage quirks (private mode) must not break the
       // check itself.
       try {
@@ -141,8 +190,22 @@ export function PluginsSection() {
       }
     } catch (e) {
       console.warn("[plugins] update check failed:", e);
+      setCheckError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setChecking(false);
     }
   }, []);
+
+  /** Manual check from the toolbar: drop the throttle cache so a stale empty
+   *  result can't hide an available release for the TTL. */
+  const checkNow = useCallback(() => {
+    try {
+      localStorage.removeItem(UPDATES_CACHE_KEY);
+    } catch {
+      // ignore
+    }
+    void runUpdateCheck();
+  }, [runUpdateCheck]);
 
   /** Queue one plugin's update (row button path): it starts immediately when
    *  no download is active — the queue controller runs one at a time. */
@@ -194,7 +257,16 @@ export function PluginsSection() {
       typeof cache.latest === "object" &&
       Date.now() - cache.checkedAt < UPDATES_CACHE_TTL
     ) {
-      setUpdates(cache.latest);
+      // Ignore entries that no longer describe a newer release: an update
+      // installed since the cache was written must not resurrect its badge.
+      const installed = new Map(plugins.map((p) => [p.id, p.version]));
+      setUpdates(
+        Object.fromEntries(
+          Object.entries(cache.latest).filter(
+            ([id, latest]) => installed.get(id) !== latest,
+          ),
+        ),
+      );
       return;
     }
     void runUpdateCheck();
@@ -235,7 +307,12 @@ export function PluginsSection() {
       const active = activeUpdateRef.current;
       activeUpdateRef.current = null;
       if (!active) return;
-      if (message) setError(`Updating ${active.pluginId} failed: ${message}`);
+      if (message) {
+        setError(`Updating ${active.pluginId} failed: ${message}`);
+      } else {
+        setPendingCount((n) => n + 1);
+        forgetCachedUpdate(active.pluginId);
+      }
       setUpdatingIds((prev) => prev.filter((id) => id !== active.pluginId));
       clearUpdateProgress(active.pluginId);
       const next = updateQueueRef.current.shift();
@@ -254,9 +331,11 @@ export function PluginsSection() {
       if (restoreFollowUpRef.current) {
         restoreFollowUpRef.current = false;
         setRestoring(false);
+        setPendingCount((n) => n + 1);
       } else if (importRef.current) {
         importRef.current = false;
         setImporting(false);
+        setPendingCount((n) => n + 1);
       }
       // An update's import lands through this broadcast: complete the active
       // update only when the target plugin's version actually changed — an
@@ -319,6 +398,8 @@ export function PluginsSection() {
    *  state (Process restart via restart_app doesn't work in dev mode, so we
    *  reload the webviews via an event instead). */
   const resetApp = useCallback(async () => {
+    setPendingCount(0);
+    setPendingRestart(false);
     await emit("app-reload", null);
     setTimeout(() => window.location.reload(), 100);
   }, []);
@@ -342,6 +423,7 @@ export function PluginsSection() {
         }
         await refresh();
         setPendingRestart(true);
+        setPendingCount((n) => n + 1);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -390,6 +472,7 @@ export function PluginsSection() {
       setPendingDelete(null);
       await refresh();
       setPendingRestart(true);
+      setPendingCount((n) => n + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -417,27 +500,25 @@ export function PluginsSection() {
   if (plugins === null) {
     return (
       <SectionCard title="Plugins">
-        <p className="st-hint">{error ?? "Loading…"}</p>
+        {error ? (
+          <div className="st-plugins-error" role="alert">
+            <span>{error}</span>
+          </div>
+        ) : (
+          <div className="plugin-list" aria-busy="true" aria-label="Loading plugins">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="plugin-skeleton" />
+            ))}
+          </div>
+        )}
       </SectionCard>
     );
   }
 
-  // Search filter: match against the plugin's identity, description and
-  // permissions, case-insensitively. An empty/whitespace query lists all.
-  const q = query.trim().toLowerCase();
-  const filtered =
-    q === ""
-      ? plugins
-      : plugins.filter((p) =>
-          [p.id, p.name, p.description, ...p.permissions]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
-        );
+  const groups = groupPlugins(plugins, updates, query);
 
   // Plugins with an available release right now (drives the Update all
-  // button: shown from two updates up, where clicking rows one by one stops
-  // being reasonable).
+  // button).
   const updateAllCount = plugins.filter((p) => updates[p.id] !== undefined)
     .length;
   // Update-all label: batch progress ("Updating 2/3…") while a batch runs,
@@ -452,26 +533,45 @@ export function PluginsSection() {
     <SectionCard
       title="Plugins"
       badge={
-        q !== ""
-          ? `${filtered.length} / ${plugins.length}`
+        query.trim() !== ""
+          ? `${groups.reduce((n, g) => n + g.plugins.length, 0)} / ${plugins.length}`
           : `${plugins.length}`
       }
     >
       {pendingRestart && (
-        <div className="st-plugins-pending">
+        <div className="st-plugins-pending" role="status">
+          <span className="st-plugins-pending-icon" aria-hidden>
+            ⟳
+          </span>
           <span className="st-plugins-pending-text">
-            <strong>Plugin changes pending.</strong> Reset now reloads both
-            windows and applies everything from a clean state — backends fully
-            unload on the next launch.
+            <strong>
+              {pendingCount > 0
+                ? `${pendingCount} change${pendingCount === 1 ? "" : "s"} pending`
+                : "Plugin changes pending"}
+            </strong>{" "}
+            Reset to apply them from a clean state. Backends fully unload on
+            the next launch.
           </span>
           <Button variant="primary" onClick={() => void resetApp()}>
             Reset now
           </Button>
         </div>
       )}
-      {error && <p className="st-hint st-plugins-error">{error}</p>}
-      {/* Toolbar: search beside the update-all/import/restore actions. Wraps
-          on narrow windows instead of cramming the card head. */}
+      {error && (
+        <div className="st-plugins-error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="st-plugins-error-dismiss"
+            aria-label="Dismiss error"
+            onClick={() => setError(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {/* Toolbar: a full-width search line, then a dedicated action bar in
+          reading order (import, update, check, restore). */}
       <div className="st-plugins-toolbar">
         {plugins.length > 0 && (
           <div className="st-search">
@@ -494,16 +594,8 @@ export function PluginsSection() {
             )}
           </div>
         )}
-        {updateAllCount > 1 && (
-          <Button
-            variant="primary"
-            disabled={importing || restoring || updatingIds.length > 0}
-            onClick={startUpdateAll}
-            title={`Install every available plugin update (${updateAllCount} plugins)`}
-          >
-            {updateAllLabel}
-          </Button>
-        )}
+      </div>
+      <div className="st-plugins-actions">
         <input
           ref={fileInputRef}
           type="file"
@@ -521,8 +613,40 @@ export function PluginsSection() {
         >
           {importing ? "Importing…" : "Import plugin…"}
         </Button>
+        {updateAllCount > 0 && (
+          <Button
+            variant="secondary"
+            disabled={importing || restoring || updatingIds.length > 0}
+            onClick={startUpdateAll}
+            title={`Install every available plugin update (${updateAllCount} plugins)`}
+          >
+            {updateAllLabel}
+          </Button>
+        )}
+        {plugins.length > 0 && (
+          <div className="plugin-check-group">
+            <Button
+              variant="secondary"
+              disabled={checking}
+              onClick={checkNow}
+              title="Check every plugin for a newer release (bypasses the 5-minute cache)"
+            >
+              {checking ? "Checking…" : "Check for updates"}
+            </Button>
+            {checkError ? (
+              <span
+                className="plugin-check-status plugin-check-failed"
+                title={checkError}
+              >
+                Update check failed
+              </span>
+            ) : !checking && checkedAt !== null && updateAllCount === 0 ? (
+              <span className="plugin-check-status">Up to date</span>
+            ) : null}
+          </div>
+        )}
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={restoring}
           onClick={() => void restoreBundled()}
           title="Reinstall any bundled features you uninstalled"
@@ -536,110 +660,162 @@ export function PluginsSection() {
           <code>.zip</code> plugin package, or drop one into the{" "}
           <code>plugins</code> folder in the app data directory and reload.
         </p>
-      ) : filtered.length === 0 ? (
+      ) : groups.length === 0 ? (
         <p className="st-hint">
           No plugins match <strong>"{query.trim()}"</strong>.
         </p>
       ) : (
-        <div className="plugin-list">
-          {filtered.map((p) => {
-            const updating = updatingIds.includes(p.id);
-            return (
-              <div
-                key={p.id}
-                className={`plugin-row${p.enabled ? "" : " plugin-row-disabled"}${updating ? " plugin-row-updating" : ""}`}
-              >
-                <div className="plugin-info">
-                  <div className="plugin-title">
-                    <span className="plugin-name">{p.name}</span>
-                    <span className="plugin-version">v{p.version}</span>
-                    {updates[p.id] && (
-                      <span
-                        className="st-card-badge plugin-badge-update"
-                        title={`Newest release: v${updates[p.id]}`}
+        groups.map((group) => (
+          <div className="plugin-group" key={group.id}>
+            <div className="plugin-group-head">
+              <span className="plugin-group-label">{group.label}</span>
+              <span className="plugin-group-count">{group.plugins.length}</span>
+            </div>
+            <div className="plugin-list">
+              {group.plugins.map((p) => {
+                const updating = updatingIds.includes(p.id);
+                const percent = updating
+                  ? updatePercent(updateProgress[p.id])
+                  : null;
+                return (
+                  <div
+                    key={p.id}
+                    className={`plugin-row${p.enabled ? "" : " plugin-row-disabled"}${updating ? " plugin-row-updating" : ""}${p.loadError ? " plugin-row-error" : ""}`}
+                  >
+                    <div className="plugin-info">
+                      <div className="plugin-title">
+                        <span
+                          className={`plugin-status-dot${p.loadError ? " plugin-status-dot-error" : p.enabled ? " plugin-status-dot-on" : ""}`}
+                          aria-hidden
+                        />
+                        <span className="plugin-name">{p.name}</span>
+                        <span className="plugin-version">v{p.version}</span>
+                        {updates[p.id] && (
+                          <span
+                            className="st-card-badge plugin-badge-update"
+                            title={`Newest release: v${updates[p.id]}`}
+                          >
+                            → v{updates[p.id]}
+                          </span>
+                        )}
+                        {p.bundled && (
+                          <span
+                            className="st-card-badge"
+                            title="Ships with the app — can be restored after Delete"
+                          >
+                            bundled
+                          </span>
+                        )}
+                      </div>
+                      {p.description && (
+                        <div className="plugin-desc" title={p.description}>
+                          {p.description}
+                        </div>
+                      )}
+                      {(p.permissions.length > 0 || p.hasBackend) && (
+                        <div className="plugin-meta">
+                          {p.permissions.map((perm) => (
+                            <span key={perm} className="plugin-perm">
+                              {perm}
+                            </span>
+                          ))}
+                          {p.hasBackend && (
+                            <span
+                              className={`plugin-backend${p.backendLoaded ? "" : " plugin-backend-off"}`}
+                            >
+                              {p.backendLoaded ? "backend loaded" : "backend off"}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {p.loadError && (
+                        <div className="plugin-error" role="alert">
+                          Backend failed to load: {p.loadError}
+                        </div>
+                      )}
+                      {updating && (
+                        <div className="plugin-progress" aria-hidden>
+                          <div
+                            className={`plugin-progress-bar${percent === null ? " plugin-progress-indeterminate" : ""}`}
+                            style={
+                              percent === null
+                                ? undefined
+                                : { width: `${percent}%` }
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="plugin-actions">
+                      {updates[p.id] && (
+                        <Button
+                          variant="primary"
+                          disabled={updatingIds.length > 0}
+                          aria-label={`Update ${p.name} to v${updates[p.id]}`}
+                          onClick={() => startUpdate(p, updates[p.id])}
+                        >
+                          {updating
+                            ? activeUpdateRef.current?.pluginId === p.id
+                              ? updateButtonLabel(updateProgress[p.id])
+                              : "Queued…"
+                            : "Update"}
+                        </Button>
+                      )}
+                      <Switch
+                        checked={p.enabled}
+                        busy={busy === p.id}
+                        label={`${p.enabled ? "Disable" : "Enable"} ${p.name}`}
+                        onChange={() => void toggle(p)}
+                      />
+                      <button
+                        type="button"
+                        className="plugin-more"
+                        aria-label={`More actions for ${p.name}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenu({ plugin: p, x: e.clientX, y: e.clientY });
+                        }}
                       >
-                        update → v{updates[p.id]}
-                      </span>
-                    )}
-                    {p.bundled && (
-                      <span
-                        className="st-card-badge"
-                        title="Ships with the app — can be restored after Delete"
-                      >
-                        bundled
-                      </span>
-                    )}
-                    {p.hasBackend && (
-                      <span
-                        className={`st-card-badge${p.backendLoaded ? "" : " plugin-badge-warn"}`}
-                      >
-                        {p.backendLoaded ? "backend loaded" : "backend off"}
-                      </span>
-                    )}
+                        ⋯
+                      </button>
+                    </div>
                   </div>
-                  {p.description && (
-                    <div className="plugin-desc">{p.description}</div>
-                  )}
-                  {p.permissions.length > 0 && (
-                    <div className="plugin-perms">
-                      {p.permissions.map((perm) => (
-                        <span key={perm} className="plugin-perm">
-                          {perm}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {p.loadError && (
-                    <div className="plugin-error" role="alert">
-                      Backend failed to load: {p.loadError}
-                    </div>
-                  )}
-                </div>
-                <div className="plugin-actions">
-                  {updates[p.id] && (
-                    <Button
-                      variant="primary"
-                      disabled={updatingIds.length > 0}
-                      aria-label={`Update ${p.name} to v${updates[p.id]}`}
-                      onClick={() => startUpdate(p, updates[p.id])}
-                    >
-                      {updating
-                        ? activeUpdateRef.current?.pluginId === p.id
-                          ? updateButtonLabel(updateProgress[p.id])
-                          : "Queued…"
-                        : "Update"}
-                    </Button>
-                  )}
-                  <Button
-                    variant="secondary"
-                    disabled={busy === p.id}
-                    aria-label={`${p.enabled ? "Disable" : "Enable"} ${p.name}`}
-                    onClick={() => void toggle(p)}
-                  >
-                    {busy === p.id ? "…" : p.enabled ? "Disable" : "Enable"}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    disabled={deleting === p.id}
-                    aria-label={`Delete ${p.name}`}
-                    onClick={() => setPendingDelete(p)}
-                  >
-                    {deleting === p.id ? "…" : "Delete"}
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          </div>
+        ))
       )}
       <p className="st-hint">
         Changes apply immediately in the open windows, so you can toggle or
         remove several plugins before resetting. Fully unloading a Rust backend
         needs an app restart. Imported plugins are copied into the app data
-        directory. Plugins whose manifest declares an update URL show an Update
-        button when a newer release is available, and Update all installs every
-        available release one after another.
+        directory.
       </p>
+
+      {/* Portaled: the card's backdrop-filter/transform makes it the
+          containing block for fixed descendants, so an in-tree menu would be
+          positioned relative to the card and clipped by the scroll area. */}
+      {menu &&
+        createPortal(
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            onClose={() => setMenu(null)}
+            items={[
+              {
+                label: `Delete ${menu.plugin.name}`,
+                danger: true,
+                action: () => {
+                  setPendingDelete(menu.plugin);
+                  setMenu(null);
+                },
+              },
+            ]}
+          />,
+          document.body,
+        )}
 
       {pendingDelete && (
         <ConfirmModal
