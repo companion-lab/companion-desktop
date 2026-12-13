@@ -30,12 +30,15 @@ import { WindowBehaviorSection } from "../ui/organisms/WindowBehaviorSection";
 import { UpdateSection } from "../ui/organisms/UpdateSection";
 import { WebAppSection } from "../ui/organisms/WebAppSection";
 import { LogsSection } from "../ui/organisms/LogsSection";
+import { AppearanceSection } from "../ui/organisms/AppearanceSection";
+import { isBrowserMode } from "../background-prefs";
 
 // Settings state lives at the page level, so any keystroke in any field
 // re-renders the whole page. Memoize every section so a change only
 // re-renders the section it belongs to.
 const WindowSizeSectionM = memo(WindowSizeSection);
 const WindowBehaviorSectionM = memo(WindowBehaviorSection);
+const AppearanceSectionM = memo(AppearanceSection);
 
 // Bridge components: organisms stay prop-driven; these pull state from the
 // settings context so core and plugin sections share one contract.
@@ -47,6 +50,11 @@ function WindowSizeViaContext() {
 function WindowBehaviorViaContext() {
   const s = useSettingsState();
   return <WindowBehaviorSectionM winPrefs={s.winPrefs} onChange={s.setWinPrefs} />;
+}
+
+function AppearanceViaContext() {
+  const s = useSettingsState();
+  return <AppearanceSectionM bgPrefs={s.bgPrefs} onChange={s.setBgPrefs} />;
 }
 
 const CORE_TABS: (SettingsTabContribution & { order: number })[] = [
@@ -102,6 +110,19 @@ const CORE_TABS: (SettingsTabContribution & { order: number })[] = [
   },
 ];
 
+// Browser-only tab: the desktop window is deliberately transparent over the
+// user's desktop, so a stage background only makes sense for the web version.
+const APPEARANCE_TAB: SettingsTabContribution & { order: number } = {
+  id: "appearance",
+  label: "Appearance",
+  group: "Avatar",
+  order: 15,
+  desc: "Stage and background behind the companion (browser version).",
+  icon: ({ className }) => (
+    <svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-4.35-4.35a1.7 1.7 0 0 0-2.4 0L4 21" /></svg>
+  ),
+};
+
 type SectionDef = {
   id: string;
   tabId: string;
@@ -136,6 +157,17 @@ export function registerBuiltinContributions(): void {
       slot: "top",
       order: 100,
       component: section.component,
+    });
+  }
+  // Browser runs only: nothing to style in the transparent desktop window.
+  if (isBrowserMode()) {
+    registerTab("core", APPEARANCE_TAB);
+    registerSection("core", {
+      id: "appearance.background",
+      tabId: "appearance",
+      slot: "top",
+      order: 100,
+      component: AppearanceViaContext,
     });
   }
 }

@@ -156,11 +156,17 @@ export default function App() {
 
   const onContextMenuAction = useCallback((action: string) => {
     if (action === "settings") {
-      // Browser pages (web bridge or plain dev tab) have no desktop window
-      // to reveal — the settings page is its own route (the bridge injects
-      // the access token there, so the WebSocket reconnects on its own).
-      if (isWebBridge() || !("__TAURI_INTERNALS__" in window)) {
+      // Browser pages have no desktop window to reveal — the settings page
+      // is its own route. The web bridge serves it at /app/settings (and
+      // injects the access token there); the plain Vite dev server only has
+      // the multi-page entry, /settings.html (it would otherwise answer
+      // /app/settings with the main window).
+      if (isWebBridge()) {
         window.location.href = "/app/settings";
+        return;
+      }
+      if (!("__TAURI_INTERNALS__" in window)) {
+        window.location.href = "/settings.html";
         return;
       }
       invoke("open_settings").catch(console.error);

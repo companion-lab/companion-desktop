@@ -4,6 +4,11 @@ import { SettingsLayout, type SettingsTab } from "./templates/SettingsLayout";
 import { DEFAULT_PERF, loadPerf, savePerf, type PerformanceConfig } from "../perf";
 import type { WindowPrefs } from "../events";
 import { loadWindowPrefs, saveWindowPrefs } from "../window-prefs";
+import {
+  loadBackgroundPrefs,
+  saveBackgroundPrefs,
+  type BackgroundPrefs,
+} from "../background-prefs";
 // Plugin system: tabs/sections come from the contribution registry.
 import {
   useRegistryVersion,
@@ -67,6 +72,7 @@ export function SettingsPage() {
     load(WINDOW_SIZE_KEY, { width: BASE_WIDTH, height: BASE_HEIGHT }),
   );
   const [winPrefs, setWinPrefs] = useState<WindowPrefs>(loadWindowPrefs);
+  const [bgPrefs, setBgPrefs] = useState<BackgroundPrefs>(loadBackgroundPrefs);
   const [visited, setVisited] = useState<ReadonlySet<SettingsTabId>>(() => new Set([active]));
 
   useEffect(() => {
@@ -96,6 +102,13 @@ export function SettingsPage() {
   const onWinPrefsChange = useCallback((next: WindowPrefs) => {
     setWinPrefs(next);
     saveWindowPrefs(next);
+  }, []);
+
+  // Background prefs: same persist + broadcast pattern; the main window
+  // repaints when it receives the event.
+  const onBgPrefsChange = useCallback((next: BackgroundPrefs) => {
+    setBgPrefs(next);
+    saveBackgroundPrefs(next);
   }, []);
 
   // If the active tab disappears (e.g. its plugin was disabled), fall back to
@@ -136,6 +149,7 @@ export function SettingsPage() {
     perf, setPerf: onPerfChange,
     winSize, setWinSize,
     winPrefs, setWinPrefs: onWinPrefsChange,
+    bgPrefs, setBgPrefs: onBgPrefsChange,
   };
 
   return (

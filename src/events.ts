@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import type { BackgroundPrefs } from "./background-prefs";
 
 // Cross-window event bridge for CORE channels only. Everything feature-owned
 // (alarms, calendar, voice, library, chat, avatar perf/mixer) flows through
@@ -54,6 +55,7 @@ type Listener<T> = (payload: T) => void;
 
 const uiPrefsChangedListeners = new Set<Listener<UiPrefs>>();
 const windowPrefsChangedListeners = new Set<Listener<WindowPrefs>>();
+const backgroundPrefsChangedListeners = new Set<Listener<BackgroundPrefs>>();
 
 let started = false;
 
@@ -67,6 +69,12 @@ export function startEventBridge() {
 
   listen<WindowPrefs>("window-prefs-changed", (e) => {
     windowPrefsChangedListeners.forEach((l) => l(e.payload));
+  }).catch(() => {});
+
+  // Browser-mode stage/background (Settings > Appearance). The desktop
+  // window ignores it (BackgroundLayer renders nothing under Tauri).
+  listen<BackgroundPrefs>("background-prefs-changed", (e) => {
+    backgroundPrefsChangedListeners.forEach((l) => l(e.payload));
   }).catch(() => {});
 }
 
@@ -86,4 +94,9 @@ export function emitUiPrefsChanged(p: UiPrefs): void {
 export function onWindowPrefsChanged(l: Listener<WindowPrefs>): () => void {
   windowPrefsChangedListeners.add(l);
   return () => windowPrefsChangedListeners.delete(l);
+}
+
+export function onBackgroundPrefsChanged(l: Listener<BackgroundPrefs>): () => void {
+  backgroundPrefsChangedListeners.add(l);
+  return () => backgroundPrefsChangedListeners.delete(l);
 }

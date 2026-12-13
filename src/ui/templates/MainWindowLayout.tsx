@@ -2,6 +2,7 @@ import { useCallback, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ContextMenu, type MenuItem } from "../organisms/ContextMenu";
+import { BackgroundLayer } from "../BackgroundLayer";
 import { SlotOutlet } from "../../plugins/slots";
 import { getContextMenuItems, useRegistryVersion } from "../../plugins/registry";
 
@@ -95,6 +96,9 @@ export function MainWindowLayout({ canvasRef, onContextMenuAction, children }: P
 
   return (
     <>
+      {/* Browser-mode stage/background: the very back layer (no-op under
+          Tauri, where the window stays transparent over the desktop). */}
+      <BackgroundLayer />
       {/* Plugin backdrop widgets (avatar engine canvas): pixel layers behind
           the interaction canvas. They must set pointer-events: none. */}
       <SlotOutlet slot="main.backdrop" />

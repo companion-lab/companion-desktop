@@ -37,12 +37,13 @@ function fire(event: string, payload: unknown) {
 }
 
 describe("startEventBridge", () => {
-  it("registers the two core channels once", () => {
+  it("registers the core channels once", () => {
     events.startEventBridge();
     events.startEventBridge();
     expect(registered.map((r) => r.event)).toEqual([
       "ui-prefs-changed",
       "window-prefs-changed",
+      "background-prefs-changed",
     ]);
   });
 
@@ -94,6 +95,18 @@ describe("ui prefs channel", () => {
     expect(() =>
       events.emitUiPrefsChanged({ hideChat: false, micShortcut: "Ctrl+Shift+M" }),
     ).not.toThrow();
+  });
+});
+
+describe("background prefs channel", () => {
+  it("dispatches payloads and unsubscribes", () => {
+    events.startEventBridge();
+    const seen: string[] = [];
+    const off = events.onBackgroundPrefsChanged((p) => seen.push(p.mode));
+    fire("background-prefs-changed", { mode: "stage3d" });
+    off();
+    fire("background-prefs-changed", { mode: "solid" });
+    expect(seen).toEqual(["stage3d"]);
   });
 });
 

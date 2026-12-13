@@ -730,6 +730,137 @@ body {
   word-break: break-word;
 }
 
+/* Appearance tab: background preview + color/upload controls */
+.st-bg-preview {
+  height: 120px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-card);
+  margin-bottom: 16px;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+}
+
+.st-color-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+input[type="color"].st-color {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.st-stage-preview {
+  position: relative;
+  /* Wide editor viewport: the vertical FOV still matches the companion
+     window exactly, the extra width just shows more of the stage while
+     editing. */
+  height: 360px;
+  width: 100%;
+  margin: 0 0 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-card);
+  overflow: hidden;
+}
+
+.st-stage-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 12px 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-transform-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.st-transform-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border-subtle);
+}
+
+.st-stage-preview:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.st-advanced {
+  margin: 12px 0;
+}
+
+.st-advanced > summary {
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+
+.st-range-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.st-range-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+input[type="number"].st-number {
+  width: 72px;
+  flex: none;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+
+input[type="number"].st-number:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.st-bg-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.st-bg-actions .st-field-hint {
+  margin-top: 0;
+}
+
 /* Form controls override */
 label.st-field {
   display: flex;

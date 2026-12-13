@@ -37,6 +37,24 @@
         --c-input-bg: rgba(255, 255, 255, 0.06);
       }
     </style>
+    <script>
+      // Browser runs have no desktop window behind the page, so paint the
+      // default stage before the app mounts (no white flash). Native windows
+      // stay transparent: the companion floats over the desktop.
+      // Mirrors STAGE_BASE_BACKGROUND in src/background-prefs.ts.
+      (function () {
+        try {
+          var isTauri = "__TAURI_INTERNALS__" in window;
+          var isWeb =
+            "__COMPANION_WEB__" in window ||
+            new URLSearchParams(location.search).has("web");
+          if (!isTauri || isWeb) {
+            document.documentElement.style.background =
+              "linear-gradient(160deg, #120a2a 0%, #030014 100%)";
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
