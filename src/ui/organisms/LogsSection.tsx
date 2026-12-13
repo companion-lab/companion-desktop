@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { SectionCard } from "../molecules/SectionCard";
@@ -103,7 +110,13 @@ function highlight(text: string, query: string): ReactNode {
 
 function CopyIcon() {
   return (
-    <svg className="st-logs-copyicon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+    <svg
+      className="st-logs-copyicon"
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      aria-hidden="true"
+    >
       <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
       <path d="M10.5 5.5v-2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" />
     </svg>
@@ -112,7 +125,13 @@ function CopyIcon() {
 
 function ChevIcon() {
   return (
-    <svg className="st-logs-chev" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+    <svg
+      className="st-logs-chev"
+      viewBox="0 0 16 16"
+      width="10"
+      height="10"
+      aria-hidden="true"
+    >
       <path d="M6 3.5 10.5 8 6 12.5" />
     </svg>
   );
@@ -135,7 +154,7 @@ export function LogsSection() {
     error: true,
   });
   const [query, setQuery] = useState("");
-  const [wrap, setWrap] = useState(true);
+  const [wrap, setWrap] = useState(false);
   const [copied, setCopied] = useState(false);
   // Mirrors stickRef for the Live/Paused indicator and jump button.
   const [following, setFollowing] = useState(true);
@@ -160,7 +179,9 @@ export function LogsSection() {
     listen<LogEntry>("log-entry", (e) => {
       setEntries((prev) => {
         const trimmed =
-          prev.length >= MAX_ENTRIES ? prev.slice(prev.length - MAX_ENTRIES + 1) : prev;
+          prev.length >= MAX_ENTRIES
+            ? prev.slice(prev.length - MAX_ENTRIES + 1)
+            : prev;
         return [...trimmed, e.payload];
       });
     })
@@ -211,7 +232,9 @@ export function LogsSection() {
     return entries.filter(
       (e) =>
         levels[normalizeLevel(e.level)] &&
-        (!q || e.message.toLowerCase().includes(q) || e.source.toLowerCase().includes(q)),
+        (!q ||
+          e.message.toLowerCase().includes(q) ||
+          e.source.toLowerCase().includes(q)),
     );
   }, [entries, levels, query]);
 
@@ -340,7 +363,9 @@ export function LogsSection() {
                   <span className="st-logs-src" title={e.source}>
                     {e.source}
                   </span>
-                  <span className={`st-logs-msg${wrap ? "" : " st-logs-msg-nowrap"}`}>
+                  <span
+                    className={`st-logs-msg${wrap ? "" : " st-logs-msg-nowrap"}`}
+                  >
                     {highlight(e.message, query)}
                   </span>
                   <button
@@ -376,7 +401,9 @@ export function LogsSection() {
                         {e.message.length}
                       </span>
                     </div>
-                    <pre className="st-logs-detail-msg">{prettyDetail(e.message)}</pre>
+                    <pre className="st-logs-detail-msg">
+                      {prettyDetail(e.message)}
+                    </pre>
                   </div>
                 )}
               </Fragment>
@@ -390,7 +417,8 @@ export function LogsSection() {
           {following ? "live" : "paused"}
         </span>
         <span className="st-logs-status-text">
-          showing {filtered.length} of {entries.length} · ring buffer keeps newest {MAX_ENTRIES}
+          showing {filtered.length} of {entries.length} · ring buffer keeps
+          newest {MAX_ENTRIES}
         </span>
         {!following && entries.length > 0 && (
           <button type="button" className="st-logs-jump" onClick={jumpToLatest}>
