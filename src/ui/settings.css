@@ -461,8 +461,8 @@ body {
 
 /* Main Content Area — fills the rest of the viewport next to the sidebar so
    the web client reads like a normal full-width dashboard. The desktop
-   settings window is fixed at 780px (548px of content) so no cap is needed
-   there either; a max-width only ever starved the browser view. */
+   settings window opens at 780px but is resizable, so no cap is needed; a
+   max-width only ever starved the browser view. */
 .st-main {
   flex: 1;
   min-width: 0;
