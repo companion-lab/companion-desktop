@@ -11,6 +11,7 @@ mod tray_menu;
 mod web_bridge;
 
 use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,6 +43,15 @@ pub fn run() {
         // OS handler. Called from updater's Rust commands only, so no
         // capability permissions are needed for it.
         .plugin(tauri_plugin_opener::init())
+        // Launch-at-login login item. The plugin's own JS commands are unused
+        // (the autostart_* wrappers below are app commands), so no ACL entries
+        // or JS plugin package are needed. LaunchAgent is the non-sandboxed
+        // macOS mechanism; the same call drives the Windows startup entry and
+        // the Linux autostart .desktop file.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             // Show the main window before any plugin work: its webview page
             // is already loading, so first visibility shouldn't wait on
@@ -195,6 +205,9 @@ pub fn run() {
             cursor_window_local,
             cursor_global,
             window_set_follow_spaces,
+            autostart_is_enabled,
+            autostart_enable,
+            autostart_disable,
             web_bridge::web_status,
             web_bridge::web_set_enabled,
             web_bridge::web_set_lan,
@@ -428,6 +441,29 @@ pub(crate) fn set_main_follow_spaces(
 #[tauri::command(rename_all = "snake_case")]
 fn window_set_follow_spaces(app: tauri::AppHandle, join: bool) -> Result<(), String> {
     set_main_follow_spaces(&app, join)
+}
+
+// ----- Launch at login -----------------------------------------------------
+// The login item itself (macOS LaunchAgent plist, Windows startup entry,
+// Linux autostart .desktop) is the persistence; the OS — not a local config
+// file — is the source of truth, so the frontend re-reads is_enabled on mount
+// and after each toggle. Thin app-command wrappers around the
+// tauri-plugin-autostart manager (like open_url over the opener plugin), so no
+// plugin ACL entries or JS package are required.
+
+#[tauri::command(rename_all = "snake_case")]
+fn autostart_is_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn autostart_enable(app: tauri::AppHandle) -> Result<(), String> {
+    app.autolaunch().enable().map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn autostart_disable(app: tauri::AppHandle) -> Result<(), String> {
+    app.autolaunch().disable().map_err(|e| e.to_string())
 }
 
 /// Shared probe behind both cursor commands: the cursor position in

@@ -12,6 +12,7 @@
 // Section ids are the override contract for `replaceSection`:
 //   general.windowSize
 //   general.window
+//   general.startup
 //   web.web
 //   logs.logs
 //   plugins.plugins
@@ -27,6 +28,7 @@ import { useSettingsState } from "./settings-context";
 import { PluginsSection } from "./PluginsSection";
 import { WindowSizeSection } from "../ui/organisms/WindowSizeSection";
 import { WindowBehaviorSection } from "../ui/organisms/WindowBehaviorSection";
+import { StartupSection } from "../ui/organisms/StartupSection";
 import { UpdateSection } from "../ui/organisms/UpdateSection";
 import { WebAppSection } from "../ui/organisms/WebAppSection";
 import { LogsSection } from "../ui/organisms/LogsSection";
@@ -157,6 +159,20 @@ export function registerBuiltinContributions(): void {
       slot: "top",
       order: 100,
       component: section.component,
+    });
+  }
+  // Desktop only: an OS login item (LaunchAgent / Windows startup entry /
+  // Linux autostart .desktop) is meaningless in a browser tab, and the
+  // autostart_* commands have no web-bridge implementation. Same order-100
+  // band as CORE_SECTIONS; stable registration order places it after the
+  // General tab's Window Size / Window Behavior sections.
+  if (!isBrowserMode()) {
+    registerSection("core", {
+      id: "general.startup",
+      tabId: "general",
+      slot: "top",
+      order: 100,
+      component: StartupSection,
     });
   }
   // Browser runs only: nothing to style in the transparent desktop window.
