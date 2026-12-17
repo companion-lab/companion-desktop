@@ -1,6 +1,5 @@
 import { useCallback, useState, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ContextMenu, type MenuItem } from "../organisms/ContextMenu";
 import { BackgroundLayer } from "../BackgroundLayer";
 import { SlotOutlet } from "../../plugins/slots";
@@ -104,7 +103,10 @@ export function MainWindowLayout({ canvasRef, onContextMenuAction, children }: P
       <SlotOutlet slot="main.backdrop" />
       <canvas
         ref={canvasRef as any}
-        onPointerDown={() => getCurrentWindow().startDragging()}
+        // Window dragging + the carry reaction are both owned by
+        // initDragReact (ui/drag-react.ts), which listens on this same
+        // canvas. Keeping startDragging there avoids a second pointerdown
+        // handler / double native-drag invocation.
         onContextMenu={onContextMenu}
         style={{
           position: "fixed",
