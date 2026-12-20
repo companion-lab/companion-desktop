@@ -60,6 +60,8 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 make_transparent(&win);
+                #[cfg(target_os = "windows")]
+                configure_transparent_window(&win);
                 let _ = win.show();
                 #[cfg(target_os = "macos")]
                 {
@@ -387,6 +389,57 @@ fn make_transparent(win: &tauri::WebviewWindow) {
         let clear: *mut AnyObject = msg_send![ns_color_class, clearColor];
         let _: () = msg_send![ns_view, setBackgroundColor: clear];
         let _: () = msg_send![ns_view, setOpaque: false];
+    }
+}
+
+/// Remove the 1px DWM hairline border and corner frame around the transparent
+/// frameless pet overlay on Windows. Paired with `"shadow": false` in
+/// `tauri.conf.json` (which disables tao's `MARKER_UNDECORATED_SHADOW` insets),
+/// `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` suppresses Windows 11's 1px outline
+/// even across `tao`'s `SetWindowLongW` style updates during click-through
+/// toggling; Windows 10 ignores the Win11-only attributes harmlessly.
+#[cfg(target_os = "windows")]
+fn configure_transparent_window(win: &tauri::WebviewWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = win.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = h.hwnd.get() as *mut std::ffi::c_void;
+
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut std::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    unsafe {
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const u32 as *const std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let color = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &color as *const u32 as *const std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 }
 
