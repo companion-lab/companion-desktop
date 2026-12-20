@@ -25,6 +25,7 @@ type UpdateProgressPayload = {
   total: number | null;
 };
 type UpdateFailedPayload = { pluginId: string; message: string };
+type ImportFailedPayload = { message: string };
 
 // One planned update: the version to install and the version being replaced.
 // Completion detection compares the plugin list's version against the one we
@@ -383,8 +384,18 @@ export function PluginsSection() {
         }
       },
     );
+    const unImportFailed = listen<ImportFailedPayload>(
+      "plugin-import-failed",
+      (e) => {
+        if (importRef.current) {
+          importRef.current = false;
+          setImporting(false);
+        }
+        setError(`Import failed: ${e.payload.message}`);
+      },
+    );
     return () => {
-      for (const p of [un, unProgress, unFailed]) {
+      for (const p of [un, unProgress, unFailed, unImportFailed]) {
         void p.then(
           (fn) => fn(),
           () => {},

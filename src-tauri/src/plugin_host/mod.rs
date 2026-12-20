@@ -837,8 +837,7 @@ impl PluginHostState {
         std::fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
         let file = std::fs::File::open(&archive_path).map_err(|e| e.to_string())?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a valid zip: {e}"))?;
-        zip.extract(&extract_dir)
-            .map_err(|e| format!("zip extract failed: {e}"))?;
+        extract_zip_normalized(&mut zip, &extract_dir)?;
 
         let pkg_root = if extract_dir.join("manifest.json").exists() {
             extract_dir.clone()
@@ -1256,6 +1255,72 @@ fn storage_path(app_data_dir: &Path, plugin_id: &str) -> PathBuf {
         .join(format!("{plugin_id}.json"))
 }
 
+/// Extract a plugin zip while normalizing Windows backslash separators (`\`)
+/// to `/`. Older `companion-cli` Windows builds wrote nested `assets\...`
+/// entries with backslashes, which breaks manual extraction and cross-OS
+/// imports (e.g. `vrm`'s `assets\model\demo.glb`). Rejects absolute paths,
+/// drive prefixes, and `..` traversal.
+fn extract_zip_normalized<R: std::io::Read + std::io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    dest: &Path,
+) -> Result<(), String> {
+    use std::io;
+
+    std::fs::create_dir_all(dest).map_err(|e| format!("zip extract failed: {e}"))?;
+    for i in 0..zip.len() {
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| format!("zip extract failed: {e}"))?;
+        if entry.is_symlink() {
+            continue;
+        }
+        let raw = entry.name().to_string();
+        if raw.contains('\0') || raw.starts_with('/') || raw.starts_with('\\') {
+            return Err(format!("zip extract failed: unsafe entry path {raw:?}"));
+        }
+        let normalized = raw.replace('\\', "/");
+        if normalized.as_bytes().get(1) == Some(&b':') {
+            return Err(format!("zip extract failed: unsafe entry path {raw:?}"));
+        }
+        let is_dir = entry.is_dir() || normalized.ends_with('/');
+        let mut out_path = dest.to_path_buf();
+        let mut has_component = false;
+        for seg in normalized.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    return Err(format!("zip extract failed: unsafe entry path {raw:?}"));
+                }
+                part => {
+                    out_path.push(part);
+                    has_component = true;
+                }
+            }
+        }
+        if !has_component {
+            continue;
+        }
+        if is_dir {
+            std::fs::create_dir_all(&out_path)
+                .map_err(|e| format!("zip extract failed: {e}"))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("zip extract failed: {e}"))?;
+        }
+        let mut outfile = std::fs::File::create(&out_path)
+            .map_err(|e| format!("zip extract failed: {e}"))?;
+        io::copy(&mut entry, &mut outfile).map_err(|e| format!("zip extract failed: {e}"))?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode & 0o777));
+        }
+    }
+    Ok(())
+}
+
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
@@ -1575,5 +1640,63 @@ mod shutdown_lifecycle_tests {
         for backend in detached { assert!(shutdown_backend_at_deadline(&backend, Instant::now())); }
         assert_eq!(observed.load(Ordering::SeqCst), 2);
         assert_eq!(counts.destroyed.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod extract_zip_tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn normalizes_windows_backslash_asset_paths_on_extract() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("vrm/manifest.json", SimpleFileOptions::default()).unwrap();
+            w.write_all(br#"{"id":"vrm","name":"VRM","version":"0.8.0"}"#).unwrap();
+            w.start_file(r"vrm/assets\model\demo.glb", SimpleFileOptions::default()).unwrap();
+            w.write_all(b"glTF").unwrap();
+            w.finish().unwrap();
+        }
+        buf.set_position(0);
+        let mut zip = zip::ZipArchive::new(buf).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "companion-extract-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        extract_zip_normalized(&mut zip, &dir).unwrap();
+        assert!(dir.join("vrm").join("manifest.json").is_file());
+        assert!(dir.join("vrm").join("assets").join("model").join("demo.glb").is_file());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rejects_path_traversal_entries() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("../escape.txt", SimpleFileOptions::default()).unwrap();
+            w.write_all(b"nope").unwrap();
+            w.finish().unwrap();
+        }
+        buf.set_position(0);
+        let mut zip = zip::ZipArchive::new(buf).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "companion-extract-bad-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let err = extract_zip_normalized(&mut zip, &dir).unwrap_err();
+        assert!(err.contains("unsafe entry path"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

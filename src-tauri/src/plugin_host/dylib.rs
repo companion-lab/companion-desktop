@@ -263,6 +263,39 @@ fn is_sidecar_name(name: &str) -> bool {
     }
 }
 
+/// Load a freshly-copied DLL. On Windows, Defender/SmartScreen can hold a
+/// transient lock right after `fs::copy`, making `LoadLibrary` fail briefly
+/// before succeeding on retry. Non-Windows platforms call `Library::new`
+/// directly without delay.
+fn load_library(path: &Path) -> Result<Library, libloading::Error> {
+    #[cfg(windows)]
+    {
+        const ATTEMPTS: u32 = 6;
+        const DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+        let mut last_err = None;
+        for attempt in 1..=ATTEMPTS {
+            match unsafe { Library::new(path) } {
+                Ok(lib) => return Ok(lib),
+                Err(e) => {
+                    eprintln!(
+                        "[plugins] load attempt {attempt}/{ATTEMPTS} failed for {}: {e}",
+                        path.display()
+                    );
+                    last_err = Some(e);
+                    if attempt < ATTEMPTS {
+                        std::thread::sleep(DELAY);
+                    }
+                }
+            }
+        }
+        Err(last_err.unwrap())
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { Library::new(path) }
+    }
+}
+
 impl BackendInstance {
     /// Load `library`, create the plugin instance with a host bridge bound to
     /// `plugin_id`, `data_dir`, `plugin_dir`, and the manifest permissions
@@ -325,12 +358,12 @@ impl BackendInstance {
         let mut sidecar_libs = Vec::new();
         if cfg!(windows) {
             for name in &staged_sidecars {
-                let lib = unsafe { Library::new(unique_dir.join(name)) }
+                let lib = load_library(&unique_dir.join(name))
                     .map_err(|e| format!("load sidecar library {name} failed: {e}"))?;
                 sidecar_libs.push(lib);
             }
         }
-        let lib = unsafe { Library::new(&load_path) }.map_err(|e| format!("load failed: {e}"))?;
+        let lib = load_library(&load_path).map_err(|e| format!("load failed: {e}"))?;
 
         let abi: libloading::Symbol<AbiFn> =
             unsafe { lib.get(b"companion_plugin_abi_version") }

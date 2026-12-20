@@ -1,7 +1,16 @@
+use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use super::{PluginHostState, PluginInfo, PluginToolInfo};
+
+const IMPORT_FAILED_EVENT: &str = "plugin-import-failed";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportFailure {
+    message: String,
+}
 
 /// All discovered plugins with their status.
 #[tauri::command(rename_all = "snake_case")]
@@ -143,11 +152,18 @@ pub fn plugin_import_archive(
 
 /// The import worker shared by the `plugin_import_archive` command and the
 /// web bridge (`plugin_import_archive` rides base64 frames from browsers):
-/// fire-and-forget import + `plugins-changed` broadcast on completion.
+/// fire-and-forget import + `plugins-changed` broadcast on completion (or
+/// `plugin-import-failed` on error so the UI surfaces the reason instead of
+/// silently clearing the spinner).
 pub(crate) fn spawn_import(state: PluginHostState, archive_bytes: Vec<u8>) {
     std::thread::spawn(move || {
-        if let Err(e) = state.import_archive(&archive_bytes) {
-            eprintln!("[plugins] import failed: {e}");
+        if let Err(message) = state.import_archive(&archive_bytes) {
+            eprintln!("[plugins] import failed: {message}");
+            let _ = state
+                .inner
+                .app
+                .emit(IMPORT_FAILED_EVENT, ImportFailure { message });
+            return;
         }
         state.notify_changed();
     });
