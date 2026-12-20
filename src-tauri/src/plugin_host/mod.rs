@@ -1195,9 +1195,21 @@ fn load_backend(
                 manifest.permissions.clone(),
                 capabilities.clone(),
             ) {
-                Ok(instance) => (Some(Arc::new(Mutex::new(instance))), None),
+                Ok(instance) => {
+                    crate::logs::log_backend(
+                        app,
+                        "info",
+                        format!("[plugins:{}] backend loaded", manifest.id),
+                    );
+                    (Some(Arc::new(Mutex::new(instance))), None)
+                }
                 Err(e) => {
                     eprintln!("[plugins:{}] backend load failed: {e}", manifest.id);
+                    crate::logs::log_backend(
+                        app,
+                        "error",
+                        format!("[plugins:{}] backend load failed: {e}", manifest.id),
+                    );
                     (None, Some(e))
                 }
             }

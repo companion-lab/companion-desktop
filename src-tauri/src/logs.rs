@@ -89,3 +89,10 @@ pub fn log_clear(app: AppHandle) {
 pub fn log_push_web(app: &AppHandle, level: String, message: String) {
     push_entry(app, level, "web".to_string(), message);
 }
+
+/// Bridge entry for Rust host diagnostics (e.g. plugin backend loading), so
+/// release GUI builds without an attached console still surface host errors
+/// in Settings > Logs.
+pub fn log_backend(app: &AppHandle, level: &str, message: String) {
+    push_entry(app, level.to_string(), "backend".to_string(), message);
+}
