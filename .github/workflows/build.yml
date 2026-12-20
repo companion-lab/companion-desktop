@@ -36,7 +36,7 @@ env:
     alarms=v0.8.0
     calendar=v0.8.0
     chat=v0.8.0
-    mcp=v0.8.0
+    mcp=v0.8.1
     stt=v0.8.0
     tts=v0.8.0
     vrm=v0.8.0
