@@ -80,6 +80,7 @@ features=(
   mcp
   stt
   tts
+  vision
   vrm
 )
 

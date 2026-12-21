@@ -208,13 +208,14 @@ copies the cdylib into the package.
 
 ## Bundled feature plugins
 
-The seven built-in features (alarms, calendar, chat, mcp, stt, tts, vrm) ship
-as plugin packages in the app resources (`resources/plugins/`) and are seeded
-into `{app_data}/plugins/` on first run. Uninstalling one tombstones the id
-(`plugins-removed.json`) so it stays gone across restarts; **Plugins →
+The eight built-in features (alarms, calendar, chat, mcp, stt, tts, vision,
+vrm) ship as plugin packages in the app resources (`resources/plugins/`) and
+are seeded into `{app_data}/plugins/` on first run. Uninstalling one tombstones
+the id (`plugins-removed.json`) so it stays gone across restarts; **Plugins →
 "Restore bundled features"** clears tombstones and reinstalls. Their sources
-live in the repo under `features/` — build them all with
-`features/build-all.sh [--backend] [--out <dir>]`.
+live in the companion plugin repos (`../plugin-repos/companion-plugin-*` in
+the local multi-repo layout); build them all with
+`scripts/build-all-plugins.sh [--backend] [--out <dir>]`.
 
 Plugin stylesheets cannot be loaded as separate files (the host imports only
 the JS bundle) — inline them and inject a `<style>` tag on first render, like

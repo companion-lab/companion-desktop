@@ -220,7 +220,7 @@ const BUNDLED_RESOURCE_DIR: &str = "plugins";
 /// The feature plugins that ship with the app. Used to distinguish
 /// bundled packages from third-party installs in dev builds (where the
 /// discovery dir doubles as the bundled source dir).
-const BUNDLED_IDS: &[&str] = &["alarms", "calendar", "chat", "mcp", "stt", "tts", "vrm"];
+const BUNDLED_IDS: &[&str] = &["alarms", "calendar", "chat", "mcp", "stt", "tts", "vision", "vrm"];
 
 pub fn init_state(app: &AppHandle) -> PluginHostState {
     let app_data_dir = app
