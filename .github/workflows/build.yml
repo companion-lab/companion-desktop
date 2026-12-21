@@ -13,8 +13,9 @@
 # update, bump its entry once the plugin repo has published its tag.
 #
 # Known gaps (by design, not accidents):
-#   - vision is not bundled: companion-plugin-vision has no release tag yet.
-#     Add it to PLUGIN_VERSIONS + the matrix plugin lists once it publishes.
+#   - vision is macOS-only: upstream publishes macos-arm64/x86_64 assets, so
+#     only the macOS matrix leg downloads it. The Linux/Windows legs omit it
+#     until cross-platform assets exist.
 #   - stt on Windows: no windows-x86_64 asset is published upstream yet
 #     (the windows sidecar support was reverted upstream). stt is listed in
 #     the windows leg as optional, so the build warns and ships without it
@@ -39,6 +40,7 @@ env:
     mcp=v0.8.1
     stt=v0.8.0
     tts=v0.8.0
+    vision=v0.8.0
     vrm=v0.8.0
 
 jobs:
@@ -52,7 +54,7 @@ jobs:
           # Apple Silicon only: that is the only macOS target published.
           - os: macos-latest
             platform: macos-arm64
-            plugins: "alarms calendar chat mcp stt tts vrm"
+            plugins: "alarms calendar chat mcp stt tts vision vrm"
           # Oldest supported runner: keeps the bundled binaries' glibc
           # requirement low for end-user distros.
           - os: ubuntu-22.04
