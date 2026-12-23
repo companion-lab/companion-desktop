@@ -270,6 +270,48 @@ fn window(state: &BridgeState, method: &str, payload: &Value) -> Result<Value, S
             let join = payload.as_bool().ok_or("payload must be a boolean")?;
             super::super::set_main_follow_spaces(&state.app, join).map(|_| Value::Null)
         }
+        // Window sitting (window_sitting/): the avatar perches on another
+        // app's window and follows it. Same permission gate as the rest of
+        // the window capability.
+        "list_sit_targets" => serde_json::to_value(crate::window_sitting::list_targets(
+            &state.app,
+        )?)
+        .map_err(|e| e.to_string()),
+        "sit_status" => serde_json::to_value(crate::window_sitting::status(&state.app))
+            .map_err(|e| e.to_string()),
+        "sit_attach" => {
+            let target_id = payload
+                .get("target_id")
+                .and_then(Value::as_str)
+                .ok_or("payload must be {\"target_id\": string, \"offset_x\"?: number, \"offset_y\"?: number}")?;
+            let offset_x = payload.get("offset_x").and_then(Value::as_f64);
+            let offset_y = payload.get("offset_y").and_then(Value::as_f64);
+            serde_json::to_value(crate::window_sitting::attach(
+                &state.app,
+                target_id,
+                offset_x,
+                offset_y,
+            )?)
+            .map_err(|e| e.to_string())
+        }
+        "sit_detach" => serde_json::to_value(crate::window_sitting::detach(&state.app)?)
+            .map_err(|e| e.to_string()),
+        "sit_set_offset" => {
+            let offset_x = payload
+                .get("offset_x")
+                .and_then(Value::as_f64)
+                .ok_or("payload must be {\"offset_x\": number, \"offset_y\": number}")?;
+            let offset_y = payload
+                .get("offset_y")
+                .and_then(Value::as_f64)
+                .ok_or("payload must be {\"offset_x\": number, \"offset_y\": number}")?;
+            serde_json::to_value(crate::window_sitting::set_offset(
+                &state.app,
+                offset_x,
+                offset_y,
+            )?)
+            .map_err(|e| e.to_string())
+        }
         other => Err(format!("unknown window method: {other}")),
     }
 }
