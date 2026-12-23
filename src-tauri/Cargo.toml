@@ -57,6 +57,16 @@ rand = "0.8"
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 raw-window-handle = "0.6"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Window sitting (window_sitting/windows.rs): EnumWindows, DWM frame bounds,
+# process image names.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Threading",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # cursor_global's X11 probe: x11-dl dlopens libX11 at runtime, so a missing
 # dev package or a Wayland-only session degrades to None instead of failing
@@ -81,6 +91,10 @@ objc2-foundation = { version = "0.3", features = ["std", "NSGeometry", "NSString
 # NSMenu/NSMenuItem: dock_menu.rs (Dock icon right-click menu).
 objc2-app-kit = { version = "0.3", features = ["std", "NSWindow", "NSApplication", "NSMenu", "NSMenuItem"] }
 libc = "0.2"
+# Window sitting (window_sitting/macos.rs): CGWindowList enumeration/bounds.
+# Already in the dependency tree via tauri/wry, so no new lockfile entries.
+core-graphics = "0.25"
+core-foundation = "0.10"
 
 [profile.release]
 # Startup matters more than peak throughput for a desktop companion: thin

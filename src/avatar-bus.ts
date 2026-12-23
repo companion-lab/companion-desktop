@@ -69,6 +69,12 @@ export type AvatarHandlers = {
    *  or null when it can't be read (no scene, readback failure). Backs the
    *  core click-through hit test; null means "stay interactive". */
   pixelAlphaAt: (cssX: number, cssY: number) => number | null;
+  /** Lowest visible avatar row in window-local CSS px (top-left origin), or
+   *  null when nothing is rendered / readback fails. Backs window sitting:
+   *  the host uses it to put the character's feet on the target window's top
+   *  edge. Optional so engines that cannot measure it fall back to the
+   *  companion window's bottom edge. */
+  lowestOpaqueY?: () => number | null;
   /** Carry reaction while the window is dragged (see ui/drag-react.ts):
    *  normalized lean target, +x = screen right, +y = screen down; null =
    *  released, the engine settles the pose back. Streamed per move event —
@@ -89,6 +95,7 @@ const noopHandlers: AvatarHandlers = {
   reloadLibrary: () => {},
   describeCapabilities: () => ({ emotions: [], motions: [] }),
   pixelAlphaAt: () => null,
+  lowestOpaqueY: () => null,
   setCarry: () => {},
 };
 

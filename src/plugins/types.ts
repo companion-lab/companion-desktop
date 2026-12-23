@@ -190,6 +190,10 @@ export type AvatarEngineHandlers = {
   ) => void;
   describeCapabilities?: () => AvatarCapabilities;
   pixelAlphaAt?: (cssX: number, cssY: number) => number | null;
+  /** Lowest visible avatar row in window-local CSS px (top-left origin), or
+   *  null. Used by window sitting to put the character's feet on the target
+   *  window's top edge. */
+  lowestOpaqueY?: () => number | null;
 };
 
 /** Streaming speech handle (mirrors the host's StreamTts contract). */
@@ -347,6 +351,32 @@ export type SecretsSurface = {
 export type LogicalPoint = { x: number; y: number };
 export type LogicalSizeLike = { width: number; height: number };
 
+/** One foreign application window the companion can sit on (logical px,
+ *  global to the virtual desktop). */
+export type SitTarget = {
+  id: string;
+  appName: string;
+  /** May be empty: macOS hides window titles without Screen Recording. */
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+};
+
+/** Current window-sitting state. */
+export type SittingStatus = {
+  attached: boolean;
+  target: SitTarget | null;
+  /** Logical px from the target's left edge to the companion's left edge. */
+  offsetX: number;
+  /** Logical px added to "companion bottom on the target's top edge". */
+  offsetY: number;
+  /** False on sessions that cannot enumerate foreign windows (Wayland). */
+  supported: boolean;
+};
+
 /**
  * Control of the companion (main) window. Every method routes to the main
  * window even when called from the settings window. Changes are
@@ -373,6 +403,18 @@ export type WindowSurface = {
   onMoved: (cb: (pos: LogicalPoint) => void) => () => void;
   /** Observe the companion window resizing (logical px). */
   onResized: (cb: (size: LogicalSizeLike) => void) => () => void;
+  /** Visible app windows that can be sat on, front-to-back. Rejects on
+   *  Wayland, which cannot enumerate foreign windows. */
+  listSitTargets: () => Promise<SitTarget[]>;
+  /** Perch the companion on another app's window and follow it. Offsets are
+   *  logical px; omit them to center horizontally on the target's top edge. */
+  attachToWindow: (targetId: string, offset?: LogicalPoint) => Promise<SittingStatus>;
+  /** Stop following; the companion stays where it is. */
+  detachFromWindow: () => Promise<SittingStatus>;
+  /** Current sitting state. */
+  sittingStatus: () => Promise<SittingStatus>;
+  /** Move the perch live without re-attaching. */
+  setSittingOffset: (offset: LogicalPoint) => Promise<SittingStatus>;
 };
 
 // ---------------------------------------------------------------------------

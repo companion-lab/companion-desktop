@@ -630,6 +630,8 @@ dependencies = [
  "cairo-rs",
  "chrono",
  "companion-plugin-sdk",
+ "core-foundation 0.10.1",
+ "core-graphics",
  "futures-util",
  "gtk",
  "if-addrs",
@@ -653,6 +655,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "url",
+ "windows-sys 0.59.0",
  "x11-dl",
  "zip",
 ]

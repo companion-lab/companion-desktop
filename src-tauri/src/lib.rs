@@ -9,6 +9,7 @@ mod updater;
 #[cfg(not(target_os = "macos"))]
 mod tray_menu;
 mod web_bridge;
+mod window_sitting;
 
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
@@ -110,6 +111,9 @@ pub fn run() {
 
             // Discover and load plugin packages (app data + dev plugins dir)
             app.manage(plugin_host::init_state(app.handle()));
+            // Window sitting: native tracking of another app's window so the
+            // avatar can perch on it and follow its moves (see window_sitting).
+            app.manage(window_sitting::WindowSittingState::default());
 
             // Web bridge: serve the frontend at /app and expose the backend
             // to browsers while this process hosts it (COMPANION_WEB=0 to
@@ -207,6 +211,13 @@ pub fn run() {
             cursor_window_local,
             cursor_global,
             window_set_follow_spaces,
+            window_sitting::window_sit_list,
+            window_sitting::window_sit_attach,
+            window_sitting::window_sit_detach,
+            window_sitting::window_sit_status,
+            window_sitting::window_sit_set_offset,
+            window_sitting::window_sit_set_paused,
+            window_sitting::window_sit_stick,
             autostart_is_enabled,
             autostart_enable,
             autostart_disable,

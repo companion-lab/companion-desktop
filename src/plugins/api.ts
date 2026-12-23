@@ -19,6 +19,7 @@ import { onProvidersChanged, registerSttProvider, registerTtsProvider } from "..
 import { sttProvider } from "../services/stt";
 import { ttsProvider } from "../services/tts";
 import { applyWindowSize } from "../window-size";
+import * as sitting from "../window-sitting";
 import {
   getMainWindow,
   mainWindowLogicalPosition,
@@ -144,6 +145,13 @@ function buildWindowSurface(): WindowSurface {
         unlisten?.();
       };
     },
+    // Window sitting: native enumeration/following is Rust-side; these are
+    // thin IPC wrappers (see ../window-sitting.ts).
+    listSitTargets: () => sitting.listSitTargets(),
+    attachToWindow: (targetId, offset) => sitting.attachToWindow(targetId, offset),
+    detachFromWindow: () => sitting.detachFromWindow(),
+    sittingStatus: () => sitting.sittingStatus(),
+    setSittingOffset: (offset) => sitting.setSittingOffset(offset),
   };
 }
 
@@ -163,6 +171,11 @@ function forbiddenWindowSurface(pluginId: string): WindowSurface {
     setClickThrough: deny,
     onMoved: deny,
     onResized: deny,
+    listSitTargets: deny,
+    attachToWindow: deny,
+    detachFromWindow: deny,
+    sittingStatus: deny,
+    setSittingOffset: deny,
   };
 }
 

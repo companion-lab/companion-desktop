@@ -20,6 +20,13 @@ import { initDragReact } from "./ui/drag-react";
 import { initMobileKeyboardGuard } from "./ui/mobile-keyboard";
 import { SlotOutlet, WidgetHost } from "./plugins/slots";
 import { isWebBridge } from "./web/bridge";
+import {
+  pauseFollowingForDrag,
+  resumeFollowingAfterDrag,
+  sittingStatus,
+  stickToWindowAtDrop,
+  type SittingEvent,
+} from "./window-sitting";
 
 const WINDOW_SIZE_STORE = "companion:window-size";
 
@@ -32,6 +39,10 @@ export default function App() {
   // startup effect below assigns the loaded value before the click-through
   // effect (declaration order) starts polling.
   const winPrefsRef = useRef<WindowPrefs | null>(null);
+  // True while the companion is perched on another app's window: the native
+  // follower owns our position, so move-driven size re-apply / position
+  // persistence must stand down.
+  const sittingRef = useRef(false);
 
   useEffect(() => {
     const applySaved = () => {
@@ -77,10 +88,118 @@ export default function App() {
         void persistCurrentPosition();
       }, 500);
     };
+
+    // Window sitting (see ./window-sitting.ts): dropping the avatar on another
+    // app's window makes it stick there and follow it. A drag is a left press
+    // on the interaction canvas; its end is pointerup where available, or an
+    // idle gap in the move events on macOS (the native drag loop swallows
+    // pointerup), so both schedule the same finish.
+    let dragActive = false;
+    let dragMoved = false;
+    let pausedForDrag = false;
+    let dragEndTimer: number | null = null;
+    const finishDrag = () => {
+      if (dragEndTimer !== null) {
+        window.clearTimeout(dragEndTimer);
+        dragEndTimer = null;
+      }
+      if (!dragActive) return;
+      const moved = dragMoved;
+      const wasPaused = pausedForDrag;
+      dragActive = false;
+      dragMoved = false;
+      pausedForDrag = false;
+      if (!moved) {
+        // A plain click: if following was paused, resume it unchanged.
+        if (wasPaused) void resumeFollowingAfterDrag().catch(() => {});
+        return;
+      }
+      // Stick to the window under the avatar (or release if none). The avatar
+      // engine reports its lowest visible pixel so the character's feet land
+      // on the target window's top edge instead of overlapping its content.
+      const lowestY = avatarBus().lowestOpaqueY?.() ?? null;
+      const seatOffset =
+        lowestY === null ? null : Math.max(0, window.innerHeight - lowestY);
+      void stickToWindowAtDrop(seatOffset).catch(() => {});
+    };
+    const scheduleDragEnd = (ms: number) => {
+      if (dragEndTimer !== null) window.clearTimeout(dragEndTimer);
+      dragEndTimer = window.setTimeout(finishDrag, ms);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || dragActive) return;
+      dragActive = true;
+      dragMoved = false;
+      if (sittingRef.current) {
+        pausedForDrag = true;
+        void pauseFollowingForDrag().catch(() => {});
+      }
+    };
+    const onPointerEnd = () => {
+      if (!dragActive) return;
+      if (!dragMoved) {
+        finishDrag();
+        return;
+      }
+      // Give the final move event a beat to land before measuring the drop.
+      scheduleDragEnd(60);
+    };
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    const canvas = canvasRef.current;
+    canvas?.addEventListener("pointerdown", onPointerDown);
+
+    // Initial sitting state (an attach may already be live from a previous
+    // settings action) and live updates from the Rust tracker.
+    void sittingStatus()
+      .then((status) => {
+        sittingRef.current = status.attached;
+      })
+      .catch(() => {});
+    let unlistenSitting: (() => void) | null = null;
+    const win = getCurrentWindow();
+    void win
+      .listen<SittingEvent>("window-sitting-changed", (event) => {
+        const was = sittingRef.current;
+        sittingRef.current = event.payload.status.attached;
+        if (!was && sittingRef.current) {
+          // Perched: drop pending layout writes so they cannot record the
+          // follower's moves.
+          if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          if (posTimer !== null) {
+            window.clearTimeout(posTimer);
+            posTimer = null;
+          }
+        } else if (was && !sittingRef.current) {
+          // Released or target closed: normal move handling returns, and the
+          // follow-Spaces pref (disabled while sitting so the avatar stays on
+          // the target window's Space) is re-applied from the user's saved
+          // window prefs.
+          scheduleReapply();
+          void persistCurrentPosition();
+          void applyWindowBehavior(loadWindowPrefs()).catch(() => {});
+        }
+      })
+      .then((unlisten) => {
+        unlistenSitting = unlisten;
+      });
+
     let unlistenMoved: (() => void) | null = null;
     let unlistenScale: (() => void) | null = null;
-    const win = getCurrentWindow();
     void win.onMoved(() => {
+      if (dragActive) {
+        dragMoved = true;
+        // macOS swallows pointerup during the native drag loop: treat an idle
+        // gap in move events as the end of the drag.
+        scheduleDragEnd(350);
+        // While perched the follower is paused and the drag owns the
+        // position; do not record it as a resting layout.
+        if (sittingRef.current) return;
+      }
+      if (sittingRef.current) return;
       scheduleReapply();
       scheduleSavePosition();
     }).then((u) => { unlistenMoved = u; });
@@ -88,6 +207,11 @@ export default function App() {
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       if (posTimer !== null) window.clearTimeout(posTimer);
+      if (dragEndTimer !== null) window.clearTimeout(dragEndTimer);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      canvas?.removeEventListener("pointerdown", onPointerDown);
+      unlistenSitting?.();
       unlistenMoved?.();
       unlistenScale?.();
     };
