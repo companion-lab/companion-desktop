@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "companion"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
