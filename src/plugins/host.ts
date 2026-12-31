@@ -206,6 +206,8 @@ function setHostGlobals() {
       React: unknown;
       ReactDOMClient: unknown;
       JsxRuntime: unknown;
+      /** True when the host runs under the Vite dev server (tauri dev). */
+      dev: boolean;
       settings: { useSettingsState: typeof useSettingsState };
       ui: UiExports;
       tools: { get: typeof getTools };
@@ -217,6 +219,7 @@ function setHostGlobals() {
     React: pluginFacingReact(),
     ReactDOMClient,
     JsxRuntime,
+    dev: import.meta.env.DEV,
     settings: { useSettingsState },
     ui: ui as UiExports,
     tools: { get: getTools },
