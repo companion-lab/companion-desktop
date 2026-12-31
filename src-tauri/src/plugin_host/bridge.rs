@@ -92,6 +92,22 @@ pub extern "C" fn log(user: *mut c_void, level: u32, msg: *const u8, msg_len: us
         }
         _ => println!("[plugin:{}] {msg}", state.plugin_id),
     }
+
+    // Release deb/apt launches have no attached terminal. Mirror plugin logs
+    // into the existing Settings > Logs ring so backend method failures and
+    // caught plugin errors are visible after a GUI launch.
+    let level_str = if level == companion_plugin_sdk::LOG_ERROR {
+        "error"
+    } else if level == companion_plugin_sdk::LOG_WARN {
+        "warn"
+    } else {
+        "info"
+    };
+    crate::logs::log_backend(
+        &state.app,
+        level_str,
+        format!("[{}] {msg}", state.plugin_id),
+    );
 }
 
 /// `HostBridge::data_dir`: the plugin's writable data directory. Two-pass

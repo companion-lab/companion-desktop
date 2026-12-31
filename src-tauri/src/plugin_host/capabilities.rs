@@ -253,14 +253,28 @@ fn window(state: &BridgeState, method: &str, payload: &Value) -> Result<Value, S
         }
         "set_click_through" => {
             let on = payload.as_bool().ok_or("payload must be a boolean")?;
-            // Wayland routes click-through through the frontend's input-shape
-            // exclusion flow (see click_through.rs); set_ignore_cursor_events
-            // does not sync there.
-            if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                return Err(
-                    "set_click_through is not supported under Wayland (use the frontend exclusion flow)"
-                        .into(),
-                );
+            // Native Wayland routes click-through through the frontend's
+            // input-shape exclusion flow (see click_through.rs);
+            // set_ignore_cursor_events does not sync to the compositor there.
+            // Under XWayland (GDK_BACKEND=x11) the window is X11 and the normal
+            // path works, so key off the real handle backend rather than
+            // WAYLAND_DISPLAY (which XWayland clients also have set).
+            #[cfg(target_os = "linux")]
+            {
+                let native_wayland = match crate::linux_main_backend(&state.app) {
+                    crate::LinuxBackend::Wayland => true,
+                    crate::LinuxBackend::X11 => false,
+                    // Before the handle resolves, preserve the old env proxy.
+                    crate::LinuxBackend::Unknown => {
+                        std::env::var_os("WAYLAND_DISPLAY").is_some()
+                    }
+                };
+                if native_wayland {
+                    return Err(
+                        "set_click_through is not supported under native Wayland (use the frontend exclusion flow)"
+                            .into(),
+                    );
+                }
             }
             win.set_ignore_cursor_events(on)
                 .map_err(|e| e.to_string())

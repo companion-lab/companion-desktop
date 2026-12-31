@@ -49,6 +49,7 @@ type Harness = {
   move: (x: number, y: number) => void;
   advance: (ms: number) => void;
   release: () => void;
+  handoff: () => void;
   lastCarry: () => CarryLean;
   nonNull: () => CarryLean[];
 };
@@ -109,6 +110,7 @@ function makeHarness(opts: { enabled?: boolean; reduced?: boolean } = {}): Harne
     move: (x, y) => session.windowMoved({ x, y }, 1),
     advance,
     release: () => session.release(),
+    handoff: () => session.gestureHandoff(),
     lastCarry: () => carries[carries.length - 1],
     nonNull: () => carries.filter((c): c is Exclude<CarryLean, null> => c !== null),
   };
@@ -193,6 +195,30 @@ describe("drag session lifecycle", () => {
     h.move(240, 0);
     const afterRelease = h.nonNull().length;
     h.move(300, 0);
+    expect(h.nonNull()).toHaveLength(afterRelease);
+  });
+
+  it("keeps reacting when the OS grab fires pointercancel at drag start (Linux/X11 handoff)", () => {
+    const h = makeHarness();
+    h.press();
+    expect(h.startNativeDrag).toHaveBeenCalledTimes(1);
+
+    // WebKitGTK fires pointercancel when begin_move_drag / _NET_WM_MOVERESIZE
+    // lets the WM take the pointer. That is the native-drag handoff, not a
+    // release: the latch must stay open so later tauri://move events feed.
+    h.handoff();
+
+    dragRight(h, 0, 40);
+    expect(h.lastCarry()).not.toBeNull();
+    expect(h.lastCarry()?.x).toBeGreaterThan(0);
+
+    // The genuine pointerup release still closes and ignores later moves.
+    h.release();
+    expect(h.lastCarry()).toBeNull();
+    const afterRelease = h.nonNull().length;
+    h.move(80, 0);
+    h.advance(16);
+    h.move(120, 0);
     expect(h.nonNull()).toHaveLength(afterRelease);
   });
 

@@ -18,18 +18,31 @@
 
 /// The windowing backend the click-through paths should use: "wayland",
 /// "x11", or "other" (macOS / Windows).
+///
+/// Resolved from the main window's real handle: under XWayland
+/// (`GDK_BACKEND=x11`) `WAYLAND_DISPLAY` is still set, but the window is X11 and
+/// must use the global-cursor poll / `setIgnoreCursorEvents` path.
 #[tauri::command]
-pub fn windowing_backend() -> &'static str {
+pub fn windowing_backend(app: tauri::AppHandle) -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            "wayland"
-        } else {
-            "x11"
+        match crate::linux_main_backend(&app) {
+            crate::LinuxBackend::Wayland => "wayland",
+            crate::LinuxBackend::X11 => "x11",
+            // Handle not resolvable yet (window unrealized): preserve the old
+            // env heuristic as a fallback.
+            crate::LinuxBackend::Unknown => {
+                if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    "wayland"
+                } else {
+                    "x11"
+                }
+            }
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = app;
         "other"
     }
 }

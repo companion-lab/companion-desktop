@@ -6,7 +6,6 @@
 //! enumerate or position other clients' windows, so the feature reports a
 //! clear error instead of pretending.
 
-use std::env;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uchar, c_uint, c_ulong, c_void};
 use std::ptr;
@@ -18,7 +17,15 @@ use super::{Bounds, RawTarget};
 pub const BOUNDS_ARE_LOGICAL: bool = false;
 
 pub fn supported() -> bool {
-    env::var_os("WAYLAND_DISPLAY").is_none()
+    // X11/XWayland supports window enumeration and the global cursor; native
+    // Wayland does not (compositors hide other clients' windows/positions).
+    // Resolve the real backend: WAYLAND_DISPLAY is also exported under XWayland
+    // (GDK_BACKEND=x11), so the old env-only test disabled this for X11 clients
+    // running inside a Wayland session.
+    !matches!(
+        crate::linux_backend_cached_or_env(),
+        crate::LinuxBackend::Wayland
+    )
 }
 
 pub fn list_targets() -> Result<Vec<RawTarget>, String> {

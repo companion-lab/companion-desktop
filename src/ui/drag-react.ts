@@ -91,8 +91,14 @@ export type DragSession = {
   pointerDown: (button: number) => void;
   /** A `tauri://move` payload in physical px plus the monitor scale factor. */
   windowMoved: (payload: { x: number; y: number }, dpr: number) => void;
-  /** Pointer release / cancel fast-path. */
+  /** Pointer release fast-path (pointerup): terminal close. */
   release: () => void;
+  /**
+   * The OS/WM took over the pointer for the native window drag — Linux/X11
+   * WebKitGTK fires `pointercancel` at drag start. Non-terminal: the latch
+   * stays open so move events keep feeding the sway.
+   */
+  gestureHandoff: () => void;
   /** Tear down (engine/window unmount): settle and invalidate. */
   dispose: () => void;
 };
@@ -216,11 +222,21 @@ export function createDragSession(deps: DragSessionDeps): DragSession {
     if (latched) hardClose();
   };
 
+  // pointercancel at native-drag handoff (Linux/X11 WebKitGTK): the WM's move
+  // grab consumed the pointer, which is the drag START, not a release. Closing
+  // the latch here would drop every following tauri://move (the window drags
+  // but the avatar never sways). Keep the latch; the idle settle + activity
+  // backstop still decay/close if moves or the real release never arrive.
+  const gestureHandoff = () => {
+    if (!latched) return;
+    armActivity();
+  };
+
   const dispose = () => {
     hardClose();
   };
 
-  return { pointerDown, windowMoved, release, dispose };
+  return { pointerDown, windowMoved, release, gestureHandoff, dispose };
 }
 
 export function initDragReact({ canvas, enabled }: DragReactOptions): () => void {
@@ -242,15 +258,20 @@ export function initDragReact({ canvas, enabled }: DragReactOptions): () => void
   });
 
   const onPointerDown = (e: PointerEvent) => session.pointerDown(e.button);
-  // Fast paths for release on platforms where the native drag loop lets
-  // pointer events through; the activity backstop covers macOS where it
-  // doesn't. No blur disarm: the drag loop can transiently shift focus, and a
-  // blur handler used to kill a live drag mid-flight with no way to re-arm.
-  const onPointerEnd = () => session.release();
+  // Real release closes promptly on platforms where the native drag loop lets
+  // pointer events through; the activity backstop covers macOS where pointerup
+  // is swallowed. No blur disarm: the drag loop can transiently shift focus, and
+  // a blur handler used to kill a live drag mid-flight with no way to re-arm.
+  const onPointerUp = () => session.release();
+  // Linux/X11 WebKitGTK dispatches pointercancel when the WM takes the pointer
+  // for the _NET_WM_MOVERESIZE drag (startDragging -> begin_move_drag). That is
+  // the OS handoff, not a release: keep the latch armed so tauri://move events
+  // keep feeding the sway.
+  const onPointerCancel = () => session.gestureHandoff();
 
   canvasEl.addEventListener("pointerdown", onPointerDown);
-  window.addEventListener("pointerup", onPointerEnd);
-  window.addEventListener("pointercancel", onPointerEnd);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerCancel);
 
   try {
     void getCurrentWindow()
@@ -270,7 +291,7 @@ export function initDragReact({ canvas, enabled }: DragReactOptions): () => void
     session.dispose();
     unlistenMoved?.();
     canvasEl.removeEventListener("pointerdown", onPointerDown);
-    window.removeEventListener("pointerup", onPointerEnd);
-    window.removeEventListener("pointercancel", onPointerEnd);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
   };
 }

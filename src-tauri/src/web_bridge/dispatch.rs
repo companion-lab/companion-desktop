@@ -202,7 +202,9 @@ pub async fn invoke(
             let v = crate::cursor_global(st.app.clone());
             serde_json::to_value(v).map_err(|e| e.to_string())
         }
-        "windowing_backend" => Ok(json!(crate::click_through::windowing_backend())),
+        "windowing_backend" => Ok(json!(crate::click_through::windowing_backend(
+            st.app.clone()
+        ))),
         "web_status" => {
             serde_json::to_value(crate::web_bridge::status()).map_err(|e| e.to_string())
         }

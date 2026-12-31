@@ -537,6 +537,81 @@ fn autostart_disable(app: tauri::AppHandle) -> Result<(), String> {
 /// means no reading is available: probe failure or an unsupported
 /// platform/session (Wayland).
 #[allow(clippy::too_many_lines)]
+// ── Linux display-backend detection ─────────────────────────────────────────
+// WAYLAND_DISPLAY is not a reliable "native Wayland client" test: under
+// GDK_BACKEND=x11 (XWayland) a Wayland session still exports it even though the
+// app's own toplevel is an X11 window. Resolve the real backend from the window
+// handle so the cursor probe, click-through and window sitting take the X11 vs
+// native-Wayland path that matches the running GDK backend.
+
+/// The main window's display backend on Linux.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinuxBackend {
+    /// Xlib/Xcb toplevel: a plain X11 session or XWayland. Global cursor,
+    /// window enumeration and set_ignore_cursor_events all work.
+    X11,
+    /// Native Wayland surface: no global position/cursor; the input region is
+    /// driven through the GTK/cairo exclusion flow instead.
+    Wayland,
+    /// Window/handle not resolvable yet (before the toplevel is realized).
+    Unknown,
+}
+
+/// Cached definitive backend for parameterless callers (window_sitting).
+/// 0 = unresolved, 1 = X11, 2 = Wayland.
+#[cfg(target_os = "linux")]
+static LINUX_BACKEND_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Resolve the main window's real backend from its raw window handle and cache
+/// a definitive X11/Wayland answer. Unknown (window missing or not yet
+/// realized) is returned without caching; callers fall back to the env proxy.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_main_backend(app: &tauri::AppHandle) -> LinuxBackend {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let backend = if let Some(win) = app.get_webview_window("main") {
+        match win.window_handle() {
+            Ok(handle) => match handle.as_raw() {
+                RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_) => LinuxBackend::X11,
+                RawWindowHandle::Wayland(_) => LinuxBackend::Wayland,
+                _ => LinuxBackend::Unknown,
+            },
+            Err(_) => LinuxBackend::Unknown,
+        }
+    } else {
+        LinuxBackend::Unknown
+    };
+
+    if matches!(backend, LinuxBackend::X11 | LinuxBackend::Wayland) {
+        let code = match backend {
+            LinuxBackend::X11 => 1,
+            LinuxBackend::Wayland => 2,
+            _ => 0,
+        };
+        LINUX_BACKEND_CACHE.store(code, std::sync::atomic::Ordering::Relaxed);
+    }
+    backend
+}
+
+/// Parameterless backend for call sites without an AppHandle
+/// (window_sitting/linux.rs). Reads the cached handle resolution, falling back
+/// to the historical WAYLAND_DISPLAY env heuristic before any handle resolved.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_backend_cached_or_env() -> LinuxBackend {
+    match LINUX_BACKEND_CACHE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => LinuxBackend::X11,
+        2 => LinuxBackend::Wayland,
+        _ => {
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                LinuxBackend::Wayland
+            } else {
+                LinuxBackend::X11
+            }
+        }
+    }
+}
+
 fn cursor_css_unclamped(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> {
     #[cfg(target_os = "macos")]
     {
@@ -616,22 +691,24 @@ fn cursor_css_unclamped(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> 
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use std::os::raw::c_ulong;
 
-        // Wayland exposes no global cursor position to regular clients
-        // (wl_pointer only speaks in per-surface positions), and XWayland's X
-        // cursor goes stale while the pointer is over native Wayland windows:
-        // report None instead of coordinates that freeze the gaze at a stale
-        // point.
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return None;
-        }
-
         let win = app.get_webview_window("main")?;
+
+        // Probe off the window's REAL backend, not WAYLAND_DISPLAY. Under
+        // GDK_BACKEND=x11 (XWayland) a Wayland session still exports that
+        // variable even though this toplevel is an X11 window; the X11 root
+        // cursor query below then tracks the pointer (including during a
+        // native drag). Only a genuine Wayland surface — or a handle with no
+        // X11 xid — is unprobeable: wl_pointer is per-surface and an XWayland
+        // X11 cursor goes stale over native Wayland windows, so report None
+        // rather than coordinates frozen at a stale point.
+        //
         // XID of the GTK toplevel: it is the webview's client area, its origin
         // maps to CSS (0, 0). GTK on X11 yields an Xlib window; Xcb as an
         // equally valid fallback.
         let xid = match win.window_handle().ok()?.as_raw() {
             RawWindowHandle::Xlib(h) => h.window,
             RawWindowHandle::Xcb(h) => h.window.get() as c_ulong,
+            // Native Wayland surface, or any non-X11/non_exhaustive handle.
             _ => return None,
         };
 
