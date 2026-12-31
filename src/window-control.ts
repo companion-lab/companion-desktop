@@ -1,11 +1,12 @@
-// Window layout control for the main (companion) window: position restore,
-// corner snapping, always-on-top, and macOS follow-Spaces. Shared by the host
+// Window layout control for the VRM avatar windows: position restore, corner
+// snapping, always-on-top, and macOS follow-Spaces. Shared by the host
 // (App.tsx startup + settings broadcasts) and the plugin API surface
 // (ctx.window), so both behave identically.
 //
-// Every helper routes to the main window no matter which webview calls it
-// (same routing as applyWindowSize in window-size.ts): the settings window
-// and plugin frontends running there still control the pet window.
+// Every helper routes to the current avatar window when running inside one,
+// otherwise to the primary (lowest-numbered) avatar window (same routing as
+// applyWindowSize in window-size.ts): the settings window and plugin
+// frontends running there still control the primary avatar window.
 
 import { PhysicalPosition, LogicalPosition } from "@tauri-apps/api/dpi";
 import {
@@ -14,8 +15,8 @@ import {
   getCurrentWindow,
   type Window,
 } from "@tauri-apps/api/window";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { invoke } from "@tauri-apps/api/core";
+import { getPrimaryAvatarWindow, isAvatarWindowLabel } from "./avatar-windows";
 import type { WindowAnchor, WindowPrefs } from "./events";
 import { loadWindowPrefs, updateWindowPrefs } from "./window-prefs";
 
@@ -23,16 +24,13 @@ import { loadWindowPrefs, updateWindowPrefs } from "./window-prefs";
  *  snapping to a corner. */
 const SNAP_MARGIN = 16;
 
-/** Resolve the main window from any webview (current window when we ARE the
- *  main window, else the shared `main` instance). Null outside Tauri. */
+/** Resolve the target avatar window from any webview: the current window when
+ *  we ARE an avatar window, otherwise the primary (lowest-numbered) avatar
+ *  window. Null when no avatar window is open (e.g. Settings at startup). */
 export async function getMainWindow(): Promise<Window | null> {
   const current = getCurrentWindow();
-  if (current.label === "main") return current;
-  try {
-    return (await WebviewWindow.getByLabel("main")) ?? null;
-  } catch {
-    return null;
-  }
+  if (isAvatarWindowLabel(current.label)) return current;
+  return getPrimaryAvatarWindow();
 }
 
 /** Is this physical point on any connected monitor? Used to reject a saved

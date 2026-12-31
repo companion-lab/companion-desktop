@@ -5,14 +5,16 @@ import type { WindowPrefs } from "./events";
 // modules (window-prefs.test.ts mock convention) and record the calls.
 const h = vi.hoisted(() => {
   return {
-    // The fake main window: records setPosition / setAlwaysOnTop calls.
+    // The fake primary avatar window: records setPosition / setAlwaysOnTop
+    // calls.
     win: null as null | Record<string, any>,
     positions: [] as Array<{ x: number; y: number }>,
     alwaysOnTopCalls: [] as boolean[],
     outerPos: { x: 123, y: 456 },
-    currentLabel: "main",
+    currentLabel: "avatar-1",
+    avatarLabels: ["avatar-1"] as string[],
     mainWindowVisible: true,
-    getByLabelThrows: false,
+    getAllThrows: false,
     currentMonitorNull: false,
     monitors: [] as Array<Record<string, any>>,
     invokeCalls: [] as Array<{ cmd: string; args: Record<string, unknown> }>,
@@ -22,18 +24,21 @@ const h = vi.hoisted(() => {
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () =>
-    h.currentLabel === "main" ? h.win : { label: h.currentLabel },
+    h.currentLabel === h.win!.label ? h.win! : { label: h.currentLabel },
   currentMonitor: () =>
     Promise.resolve(h.currentMonitorNull ? null : (h.monitors[0] ?? null)),
   availableMonitors: () => Promise.resolve(h.monitors),
 }));
 
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  WebviewWindow: {
-    getByLabel: (label: string) => {
-      if (h.getByLabelThrows) return Promise.reject(new Error(`no ${label}`));
-      return Promise.resolve(h.mainWindowVisible ? h.win : null);
-    },
+  getAllWebviewWindows: () => {
+    if (h.getAllThrows) return Promise.reject(new Error("no windows"));
+    const labels = h.mainWindowVisible
+      ? ["settings", ...h.avatarLabels]
+      : ["settings"];
+    return Promise.resolve(
+      labels.map((label) => (label === h.win!.label ? h.win! : { label })),
+    );
   },
 }));
 
@@ -75,7 +80,7 @@ let wc: typeof import("./window-control");
 
 beforeEach(async () => {
   h.win = {
-    label: "main",
+    label: "avatar-1",
     setPosition: (p: { x: number; y: number }) =>
       void h.positions.push({ x: p.x, y: p.y }),
     setAlwaysOnTop: (on: boolean) => void h.alwaysOnTopCalls.push(on),
@@ -87,9 +92,10 @@ beforeEach(async () => {
   };
   h.positions.length = 0;
   h.alwaysOnTopCalls.length = 0;
-  h.currentLabel = "main";
+  h.currentLabel = h.win.label;
+  h.avatarLabels = [h.win.label];
   h.mainWindowVisible = true;
-  h.getByLabelThrows = false;
+  h.getAllThrows = false;
   h.currentMonitorNull = false;
   h.monitors = [BASE_MONITOR];
   h.invokeCalls.length = 0;
@@ -113,26 +119,28 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("getMainWindow", () => {
-  it("returns the current window when we ARE the main window", async () => {
+  it("returns the current window when we ARE an avatar window", async () => {
     const win = await wc.getMainWindow();
-    expect(win?.label).toBe("main");
+    expect(win?.label).toBe("avatar-1");
   });
 
-  it("resolves the shared main instance from another webview", async () => {
+  it("resolves the lowest-numbered avatar window from another webview", async () => {
     h.currentLabel = "settings";
+    h.win!.label = "avatar-2";
+    h.avatarLabels = ["avatar-10", "avatar-2", "avatar-1"];
     const win = await wc.getMainWindow();
-    expect(win?.label).toBe("main");
+    expect(win?.label).toBe("avatar-1");
   });
 
-  it("is null when the main window does not exist", async () => {
+  it("is null when no avatar window exists", async () => {
     h.currentLabel = "settings";
     h.mainWindowVisible = false;
     expect(await wc.getMainWindow()).toBeNull();
   });
 
-  it("is null when the lookup fails", async () => {
+  it("is null when window enumeration fails", async () => {
     h.currentLabel = "settings";
-    h.getByLabelThrows = true;
+    h.getAllThrows = true;
     expect(await wc.getMainWindow()).toBeNull();
   });
 });
@@ -182,7 +190,7 @@ describe("snapToAnchor", () => {
     expect(h.positions).toEqual([]);
   });
 
-  it("no-ops when the main window is missing", async () => {
+  it("no-ops when no avatar window is open", async () => {
     h.currentLabel = "settings";
     h.mainWindowVisible = false;
     await wc.snapToAnchor("top-left");
@@ -252,7 +260,7 @@ describe("applyWindowBehavior", () => {
     ]);
   });
 
-  it("still applies follow-spaces without a main window", async () => {
+  it("still applies follow-spaces without an avatar window", async () => {
     h.currentLabel = "settings";
     h.mainWindowVisible = false;
     await wc.applyWindowBehavior(PREFS);

@@ -81,7 +81,7 @@ export function WindowBehaviorSection({ winPrefs, onChange }: Props) {
 
       <ToggleRow
         label="Remember position"
-        hint="Restore the window's last position when the app starts."
+        hint="Restore the primary VRM window's last position when a VRM window opens."
         checked={winPrefs.rememberPosition}
         onChange={(v) => set({ rememberPosition: v })}
       />

@@ -16,6 +16,8 @@ import {
   snapToAnchor,
 } from "./window-control";
 import { MainWindowLayout } from "./ui/templates/MainWindowLayout";
+import { AvatarWindowLayout } from "./ui/templates/AvatarWindowLayout";
+import { isPrimaryAvatarWindow } from "./avatar-windows";
 import { initDragReact } from "./ui/drag-react";
 import { initMobileKeyboardGuard } from "./ui/mobile-keyboard";
 import { SlotOutlet, WidgetHost } from "./plugins/slots";
@@ -33,6 +35,13 @@ const WINDOW_SIZE_STORE = "companion:window-size";
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
+  // Native Tauri avatar windows use the avatar-only layout; the web bridge /
+  // plain browser keeps the full companion layout.
+  const nativeAvatar =
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    !isWebBridge();
+
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
   // Live window prefs for the click-through gate; also the diff base for
   // applying preference changes arriving from the settings window. The
@@ -43,6 +52,10 @@ export default function App() {
   // follower owns our position, so move-driven size re-apply / position
   // persistence must stand down.
   const sittingRef = useRef(false);
+  // True for the lowest-numbered avatar window. Only the primary restores /
+  // saves the saved layout and participates in window sitting; additional VRM
+  // windows stay at their cascade position and drag freely.
+  const primaryRef = useRef(!nativeAvatar);
 
   useEffect(() => {
     const applySaved = () => {
@@ -64,8 +77,22 @@ export default function App() {
     // pre-restore placement can't overwrite the stored position.
     const winPrefs = loadWindowPrefs();
     winPrefsRef.current = winPrefs;
-    void restoreWindowLayout(winPrefs).finally(() => armPositionTracking());
     void applyWindowBehavior(winPrefs);
+    let disposed = false;
+    // Only the primary (lowest-numbered) avatar window restores/saves the
+    // shared layout; additional VRM windows keep their Rust cascade position
+    // and must not overwrite the primary's saved position.
+    const resolvePrimary: Promise<boolean> = nativeAvatar
+      ? isPrimaryAvatarWindow()
+      : Promise.resolve(true);
+    void resolvePrimary.then((isPrimary) => {
+      if (disposed) return;
+      primaryRef.current = isPrimary;
+      if (!isPrimary) return;
+      void restoreWindowLayout(winPrefs).finally(() => {
+        if (!disposed) armPositionTracking();
+      });
+    });
 
     // Moving the window between monitors (especially across different DPIs)
     // can make the OS/Tauri resize it. Re-apply the user's chosen size so it
@@ -109,6 +136,9 @@ export default function App() {
       dragActive = false;
       dragMoved = false;
       pausedForDrag = false;
+      // Window sitting belongs to the primary avatar only; secondary VRM
+      // windows just drag freely.
+      if (!primaryRef.current) return;
       if (!moved) {
         // A plain click: if following was paused, resume it unchanged.
         if (wasPaused) void resumeFollowingAfterDrag().catch(() => {});
@@ -150,42 +180,49 @@ export default function App() {
     canvas?.addEventListener("pointerdown", onPointerDown);
 
     // Initial sitting state (an attach may already be live from a previous
-    // settings action) and live updates from the Rust tracker.
-    void sittingStatus()
-      .then((status) => {
-        sittingRef.current = status.attached;
-      })
-      .catch(() => {});
+    // settings action) and live updates from the Rust tracker. Window sitting
+    // is bound to the primary avatar window; secondary VRM windows skip it.
     let unlistenSitting: (() => void) | null = null;
     const win = getCurrentWindow();
-    void win
-      .listen<SittingEvent>("window-sitting-changed", (event) => {
-        const was = sittingRef.current;
-        sittingRef.current = event.payload.status.attached;
-        if (!was && sittingRef.current) {
-          // Perched: drop pending layout writes so they cannot record the
-          // follower's moves.
-          if (timer !== null) {
-            window.clearTimeout(timer);
-            timer = null;
+    void resolvePrimary
+      .then((primary) => {
+        if (disposed || !primary) return null;
+        void sittingStatus()
+          .then((status) => {
+            if (!disposed) sittingRef.current = status.attached;
+          })
+          .catch(() => {});
+        return win.listen<SittingEvent>("window-sitting-changed", (event) => {
+          const was = sittingRef.current;
+          sittingRef.current = event.payload.status.attached;
+          if (!was && sittingRef.current) {
+            // Perched: drop pending layout writes so they cannot record the
+            // follower's moves.
+            if (timer !== null) {
+              window.clearTimeout(timer);
+              timer = null;
+            }
+            if (posTimer !== null) {
+              window.clearTimeout(posTimer);
+              posTimer = null;
+            }
+          } else if (was && !sittingRef.current) {
+            // Released or target closed: normal move handling returns, and the
+            // follow-Spaces pref (disabled while sitting so the avatar stays on
+            // the target window's Space) is re-applied from the user's saved
+            // window prefs.
+            scheduleReapply();
+            void persistCurrentPosition();
+            void applyWindowBehavior(loadWindowPrefs()).catch(() => {});
           }
-          if (posTimer !== null) {
-            window.clearTimeout(posTimer);
-            posTimer = null;
-          }
-        } else if (was && !sittingRef.current) {
-          // Released or target closed: normal move handling returns, and the
-          // follow-Spaces pref (disabled while sitting so the avatar stays on
-          // the target window's Space) is re-applied from the user's saved
-          // window prefs.
-          scheduleReapply();
-          void persistCurrentPosition();
-          void applyWindowBehavior(loadWindowPrefs()).catch(() => {});
-        }
+        });
       })
       .then((unlisten) => {
-        unlistenSitting = unlisten;
-      });
+        if (!unlisten) return;
+        if (disposed) unlisten();
+        else unlistenSitting = unlisten;
+      })
+      .catch(() => {});
 
     let unlistenMoved: (() => void) | null = null;
     let unlistenScale: (() => void) | null = null;
@@ -201,10 +238,11 @@ export default function App() {
       }
       if (sittingRef.current) return;
       scheduleReapply();
-      scheduleSavePosition();
+      if (primaryRef.current) scheduleSavePosition();
     }).then((u) => { unlistenMoved = u; });
     void win.onScaleChanged(scheduleReapply).then((u) => { unlistenScale = u; });
     return () => {
+      disposed = true;
       if (timer !== null) window.clearTimeout(timer);
       if (posTimer !== null) window.clearTimeout(posTimer);
       if (dragEndTimer !== null) window.clearTimeout(dragEndTimer);
@@ -226,6 +264,31 @@ export default function App() {
     };
   }, []);
 
+  // Keep the primary-avatar role live: closing avatar-1 promotes avatar-2,
+  // which then takes over position restore and window sitting.
+  useEffect(() => {
+    if (!nativeAvatar) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    const win = getCurrentWindow();
+    void win
+      .listen("avatar-windows-changed", () => {
+        void isPrimaryAvatarWindow().then((isPrimary) => {
+          if (disposed) return;
+          primaryRef.current = isPrimary;
+        });
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [nativeAvatar]);
+
   // Window prefs changed (settings window or a prefs write here): apply the
   // diff, not everything — e.g. a position save must not re-snap the window.
   useEffect(() => {
@@ -235,7 +298,7 @@ export default function App() {
       if (p.alwaysOnTop !== prev.alwaysOnTop || p.followSpaces !== prev.followSpaces) {
         void applyWindowBehavior(p);
       }
-      if (p.anchor !== prev.anchor && p.anchor !== "free") {
+      if (p.anchor !== prev.anchor && p.anchor !== "free" && primaryRef.current) {
         void snapToAnchor(p.anchor);
       }
       // clickThrough is read live by the click-through poll via winPrefsRef.
@@ -300,6 +363,16 @@ export default function App() {
       }
     }
   }, []);
+
+  if (nativeAvatar) {
+    return (
+      <AvatarWindowLayout
+        canvasRef={canvasRef}
+        onContextMenuAction={onContextMenuAction}
+        hideChat={uiPrefs.hideChat}
+      />
+    );
+  }
 
   return (
     <MainWindowLayout canvasRef={canvasRef} onContextMenuAction={onContextMenuAction}>

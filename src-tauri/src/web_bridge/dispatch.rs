@@ -158,10 +158,69 @@ pub async fn invoke(
         "open_devtools" => {
             let win = st
                 .app
-                .get_webview_window("main")
-                .ok_or_else(|| "no main window".to_string())?;
+                .get_webview_window("settings")
+                .or_else(|| st.app.webview_windows().into_values().next())
+                .ok_or_else(|| "no window available".to_string())?;
             crate::open_devtools(win)?;
             Ok(Value::Null)
+        }
+        "avatar_window_spawn" => {
+            let model_id = payload
+                .as_ref()
+                .and_then(|p| p.get("model_id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let v = crate::avatar_windows::avatar_window_spawn(st.app.clone(), model_id)?;
+            Ok(json!(v))
+        }
+        "avatar_window_list" => {
+            let v = crate::avatar_windows::avatar_window_list(st.app.clone());
+            serde_json::to_value(v).map_err(|e| e.to_string())
+        }
+        "avatar_window_close" => {
+            let label = payload
+                .as_ref()
+                .and_then(|p| p.get("label"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "payload must be {\"label\": string}".to_string())?
+                .to_string();
+            crate::avatar_windows::avatar_window_close(st.app.clone(), label)?;
+            Ok(Value::Null)
+        }
+        "avatar_window_focus" => {
+            let label = payload
+                .as_ref()
+                .and_then(|p| p.get("label"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "payload must be {\"label\": string}".to_string())?
+                .to_string();
+            crate::avatar_windows::avatar_window_focus(st.app.clone(), label)?;
+            Ok(Value::Null)
+        }
+        "avatar_window_set_model" => {
+            let label = payload
+                .as_ref()
+                .and_then(|p| p.get("label"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "payload must be {\"label\": string}".to_string())?
+                .to_string();
+            let model_id = payload
+                .as_ref()
+                .and_then(|p| p.get("model_id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            crate::avatar_windows::avatar_window_set_model(st.app.clone(), label, model_id)?;
+            Ok(Value::Null)
+        }
+        "avatar_window_get_model" => {
+            let label = payload
+                .as_ref()
+                .and_then(|p| p.get("label"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "payload must be {\"label\": string}".to_string())?
+                .to_string();
+            let v = crate::avatar_windows::avatar_window_get_model(st.app.clone(), label);
+            serde_json::to_value(v).map_err(|e| e.to_string())
         }
         "secret_set" => {
             let a: SecretArgs = args(payload, cmd)?;
@@ -195,11 +254,13 @@ pub async fn invoke(
             Ok(Value::Null)
         }
         "cursor_window_local" => {
-            let v = crate::cursor_window_local(st.app.clone());
+            let v = crate::avatar_windows::primary_avatar_window(&st.app)
+                .and_then(|win| crate::cursor_window_local_for(&win));
             serde_json::to_value(v).map_err(|e| e.to_string())
         }
         "cursor_global" => {
-            let v = crate::cursor_global(st.app.clone());
+            let v = crate::avatar_windows::primary_avatar_window(&st.app)
+                .and_then(|win| crate::cursor_global_for(&win));
             serde_json::to_value(v).map_err(|e| e.to_string())
         }
         "windowing_backend" => Ok(json!(crate::click_through::windowing_backend(
@@ -336,9 +397,10 @@ pub async fn invoke(
     }
 }
 
-/// Window reads for a browser client. The label picks a real window ("main"
-/// or "settings"); the virtual "web" label and unknown labels get safe
-/// defaults (or Null where the real command would also return Option).
+/// Window reads for a browser client. The label picks a real window
+/// ("settings" or an "avatar-<n>" window); the virtual "web" label and
+/// unknown labels get safe defaults (or Null where the real command would
+/// also return Option).
 async fn window_read(st: &ServerState, payload: Option<Value>, cmd: &str) -> Result<Value, String> {
     let suffix = cmd
         .strip_prefix("plugin:window|")

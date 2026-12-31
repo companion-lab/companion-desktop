@@ -8,7 +8,7 @@
 //!
 //! Capabilities:
 //! - `plugins`      (permission `"plugins"`)      — list/info/enable/disable
-//! - `window`       (permission `"window"`)       — main-window layout control
+//! - `window`       (permission `"window"`)       — primary avatar-window layout control
 //! - `app`          (permission `"app"`)          — resolved config, name, version
 //! - `shortcuts`    (permission `"shortcuts"`)    — global shortcut registration
 //! - `capabilities` (permission `"capabilities"`) — plugin-to-plugin
@@ -174,15 +174,13 @@ fn capabilities(state: &BridgeState, method: &str, payload: &Value) -> Result<Va
 }
 
 // ---------------------------------------------------------------------------
-// window — main-window layout control
+// window — primary avatar-window layout control
 // ---------------------------------------------------------------------------
 
 fn window(state: &BridgeState, method: &str, payload: &Value) -> Result<Value, String> {
-    let win = state
-        .app
-        .get_webview_window("main")
-        .ok_or("main window not found")?;
-    // Min inner size of the main window (tauri.conf.json: minWidth/minHeight).
+    let win = crate::avatar_windows::primary_avatar_window(&state.app)
+        .ok_or("avatar window not found")?;
+    // Min inner size of an avatar window (avatar_windows.rs defaults).
     // Runtime windows expose no min-size getter in this tauri version, so
     // the clamp mirrors the config by hand.
     const MAIN_WINDOW_MIN: (f64, f64) = (240.0, 375.0);

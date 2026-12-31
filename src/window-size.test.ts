@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCurrentWindow = vi.fn();
-const getByLabel = vi.fn();
-const setMinSize = vi.fn();
-const setSize = vi.fn();
+const getAllWebviewWindows = vi.fn();
 
 vi.mock("@tauri-apps/api/dpi", () => ({
   LogicalSize: class {
@@ -17,46 +15,63 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => getCurrentWindow(),
 }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  WebviewWindow: { getByLabel: (l: string) => getByLabel(l) },
+  getAllWebviewWindows: () => getAllWebviewWindows(),
 }));
 
-import { applyWindowSize, MIN_WIDTH, MIN_HEIGHT, BASE_WIDTH, BASE_HEIGHT } from "./window-size";
+import {
+  applyWindowSize,
+  MIN_WIDTH,
+  MIN_HEIGHT,
+  BASE_WIDTH,
+  BASE_HEIGHT,
+} from "./window-size";
 
-function fakeWin() {
-  return { setMinSize, setSize };
+function fakeWin(label: string) {
+  return {
+    label,
+    setMinSize: vi.fn().mockResolvedValue(undefined),
+    setSize: vi.fn().mockResolvedValue(undefined),
+  };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setMinSize.mockResolvedValue(undefined);
-  setSize.mockResolvedValue(undefined);
-  getByLabel.mockResolvedValue(fakeWin());
+  getAllWebviewWindows.mockResolvedValue([]);
 });
 
 describe("applyWindowSize", () => {
-  it("resizes the current window when it is already the main one", async () => {
-    getCurrentWindow.mockReturnValue({ label: "main", ...fakeWin() });
+  it("resizes only the current window when running inside an avatar window", async () => {
+    const win = fakeWin("avatar-2");
+    getCurrentWindow.mockReturnValue(win);
     await applyWindowSize({ width: 600, height: 900 });
-    expect(setMinSize).toHaveBeenCalledWith(expect.objectContaining({ width: MIN_WIDTH, height: MIN_HEIGHT }));
-    expect(setSize).toHaveBeenCalledWith(expect.objectContaining({ width: 600, height: 900 }));
-    expect(getByLabel).not.toHaveBeenCalled();
+    expect(win.setMinSize).toHaveBeenCalledWith(
+      expect.objectContaining({ width: MIN_WIDTH, height: MIN_HEIGHT }),
+    );
+    expect(win.setSize).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 600, height: 900 }),
+    );
+    expect(getAllWebviewWindows).not.toHaveBeenCalled();
   });
 
-  // The settings window is a separate webview, so it has to reach across.
-  it("looks up the main window when called from another window", async () => {
+  // The Settings window is separate; the slider resizes every spawned avatar.
+  it("resizes every avatar window when called from Settings", async () => {
+    const one = fakeWin("avatar-1");
+    const two = fakeWin("avatar-2");
     getCurrentWindow.mockReturnValue({ label: "settings" });
+    getAllWebviewWindows.mockResolvedValue([one, two, { label: "settings" }]);
     await applyWindowSize({ width: 600, height: 900 });
-    expect(getByLabel).toHaveBeenCalledWith("main");
-    expect(setSize).toHaveBeenCalled();
+    expect(one.setSize).toHaveBeenCalled();
+    expect(two.setSize).toHaveBeenCalled();
   });
 
-  it("warns and returns when the main window is gone", async () => {
+  it("silently no-ops when no avatar window is open", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     getCurrentWindow.mockReturnValue({ label: "settings" });
-    getByLabel.mockResolvedValue(null);
-    await applyWindowSize({ width: 600, height: 900 });
-    expect(warn).toHaveBeenCalled();
-    expect(setSize).not.toHaveBeenCalled();
+    getAllWebviewWindows.mockResolvedValue([{ label: "settings" }]);
+    await expect(
+      applyWindowSize({ width: 600, height: 900 }),
+    ).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -64,9 +79,12 @@ describe("applyWindowSize", () => {
   // against, so the failure is logged rather than swallowed.
   it("logs but does not throw when the platform rejects the resize", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    getCurrentWindow.mockReturnValue({ label: "main", ...fakeWin() });
-    setSize.mockRejectedValue(new Error("gtk refused"));
-    await expect(applyWindowSize({ width: 600, height: 900 })).resolves.toBeUndefined();
+    const win = fakeWin("avatar-1");
+    win.setSize.mockRejectedValue(new Error("gtk refused"));
+    getCurrentWindow.mockReturnValue(win);
+    await expect(
+      applyWindowSize({ width: 600, height: 900 }),
+    ).resolves.toBeUndefined();
     expect(err).toHaveBeenCalled();
     err.mockRestore();
   });

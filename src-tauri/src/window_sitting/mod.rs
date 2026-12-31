@@ -1,7 +1,7 @@
 //! Window sitting: perch the companion window on another application's
 //! window and follow it while it moves or resizes.
 //!
-//! The companion `main` window already floats always-on-top over everything;
+//! The primary VRM avatar window already floats always-on-top over everything;
 //! this module adds the missing piece: knowing where a *foreign* window is.
 //! The user picks a target from a list (see the `vrm` plugin's Window sitting
 //! section), and a follower thread repositions the companion so its bottom
@@ -417,8 +417,7 @@ pub fn status(app: &AppHandle) -> SittingStatus {
             supported,
         };
     };
-    let target = app
-        .get_webview_window("main")
+    let target = crate::avatar_windows::primary_avatar_window(app)
         .and_then(|win| win.scale_factor().ok())
         .and_then(|scale| platform::target(&target_id).map(|raw| target_info(&raw, scale)));
     SittingStatus {
@@ -444,8 +443,8 @@ fn spawn_follower(app: AppHandle, generation: u64) {
             if state.generation.load(Ordering::SeqCst) != generation {
                 break;
             }
-            let Some(win) = app.get_webview_window("main") else {
-                detach_internal(&app, "main_closed", true);
+            let Some(win) = crate::avatar_windows::primary_avatar_window(&app) else {
+                detach_internal(&app, "avatar_closed", true);
                 break;
             };
             let Ok(scale) = win.scale_factor() else { continue };
@@ -515,8 +514,8 @@ fn spawn_follower(app: AppHandle, generation: u64) {
 // ---------------------------------------------------------------------------
 
 fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    app.get_webview_window("main")
-        .ok_or_else(|| "main window not found".to_string())
+    crate::avatar_windows::primary_avatar_window(app)
+        .ok_or_else(|| "avatar window not found".to_string())
 }
 
 /// Companion outer rect in logical px: (x, y, width, height).
@@ -680,7 +679,9 @@ fn detach_internal(app: &AppHandle, reason: &str, restore: bool) {
     state.generation.fetch_add(1, Ordering::SeqCst);
     let saved = state.saved_position.lock().unwrap().take();
     if restore {
-        if let (Some((x, y)), Some(win)) = (saved, app.get_webview_window("main")) {
+        if let (Some((x, y)), Some(win)) =
+            (saved, crate::avatar_windows::primary_avatar_window(app))
+        {
             let win2 = win.clone();
             let _ = app.run_on_main_thread(move || {
                 let _ = win2.set_position(LogicalPosition::new(x, y));

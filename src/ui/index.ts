@@ -19,4 +19,5 @@ export { WindowSizeSection } from "./organisms/WindowSizeSection";
 
 // Templates
 export { MainWindowLayout } from "./templates/MainWindowLayout";
+export { AvatarWindowLayout } from "./templates/AvatarWindowLayout";
 export { SettingsLayout } from "./templates/SettingsLayout";

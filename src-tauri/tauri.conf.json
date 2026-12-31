@@ -13,20 +13,17 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "label": "main",
-        "title": "companion",
-        "width": 480,
-        "height": 750,
-        "minWidth": 240,
-        "minHeight": 375,
+        "label": "settings",
+        "url": "settings.html",
+        "title": "Settings",
+        "width": 780,
+        "height": 580,
+        "minWidth": 640,
+        "minHeight": 480,
         "resizable": true,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
+        "decorations": true,
         "visible": false,
-        "acceptFirstMouse": true
+        "center": true
       }
     ],
     "security": {

@@ -23,7 +23,7 @@ pub struct LogEntry {
     pub ts: i64,
     /// "info" | "warn" | "error".
     pub level: String,
-    /// Emitting webview label ("main", "settings", virtual "web").
+    /// Emitting webview label ("settings", "avatar-<n>", virtual "web").
     pub source: String,
     pub message: String,
 }
