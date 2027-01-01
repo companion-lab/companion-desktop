@@ -35,8 +35,8 @@ export function scaleForSize(size: WindowSize): number {
  * Targets: the current window when running inside a VRM avatar window (so
  * each avatar applies its own saved size), otherwise every open avatar window
  * (Settings' Window Size slider resizes all of them). With no avatar windows
- * open this is a silent no-op — the normal state right after launch, before
- * the first avatar is spawned, and the size is applied when it boots.
+ * open this is a silent no-op — for example after every avatar window has
+ * been closed — and the size is applied when the next window boots.
  */
 export async function applyWindowSize(size: WindowSize): Promise<void> {
   const current = getCurrentWindow();

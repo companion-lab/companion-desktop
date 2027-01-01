@@ -27,8 +27,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
         let _ = argv;
         // Settings is the app's entry window now: both a `--settings` action
-        // and a plain re-launch reveal it (the avatar windows are spawned
-        // from Settings).
+        // and a plain re-launch reveal it. Additional avatar windows are
+        // spawned from Settings; the default one is created during setup.
         if let Err(e) = show_settings(app) {
             eprintln!("[main] single-instance: open settings failed: {e}");
         }
@@ -103,8 +103,10 @@ pub fn run() {
                 _ => {}
             });
 
-            // Dynamic VRM avatar windows (created on demand from Settings).
+            // Dynamic VRM avatar windows. One default window opens with the
+            // app; Settings can spawn and close additional windows.
             app.manage(avatar_windows::AvatarWindowState::default());
+            avatar_windows::spawn_default_avatar_windows(app.handle());
             // Discover and load plugin packages (app data + dev plugins dir)
             app.manage(plugin_host::init_state(app.handle()));
             // Window sitting: native tracking of another app's window so the

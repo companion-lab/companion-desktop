@@ -1,9 +1,10 @@
 // Shared helpers for the dynamic VRM avatar windows ("avatar-1", "avatar-2", …).
 //
-// Settings is the app's entry window; avatar windows are created on demand by
-// the Rust host (`avatar_window_spawn`). Core helpers that used to target the
-// single `main` window resolve either the current avatar window (when running
-// inside one) or the lowest-numbered (primary) avatar window.
+// Settings is the app's entry window; the Rust host opens one default avatar
+// window at startup and creates additional windows on demand
+// (`avatar_window_spawn`). Core helpers that used to target the single `main`
+// window resolve either the current avatar window (when running inside one)
+// or the lowest-numbered (primary) avatar window.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {

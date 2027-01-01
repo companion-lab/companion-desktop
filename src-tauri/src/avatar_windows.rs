@@ -1,10 +1,11 @@
 //! Dynamic VRM avatar windows.
 //!
-//! The app boots with the Settings window only. Each VRM model window is a
-//! transparent frameless overlay labeled `avatar-<n>` and is created on demand
-//! from Settings. This module owns the label scheme, the small per-window
-//! state (an optional pinned model id; `None` means "follow the active model")
-//! and the host commands the Settings UI calls.
+//! The app boots with Settings plus the default number of avatar windows.
+//! Each VRM model window is a transparent frameless overlay labeled
+//! `avatar-<n>`; additional windows are created on demand from Settings.
+//! This module owns the label scheme, the small per-window state (an optional
+//! pinned model id; `None` means "follow the active model") and the host
+//! commands the Settings UI calls.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -15,6 +16,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 pub const AVATAR_PREFIX: &str = "avatar-";
 pub const AVATAR_WINDOWS_CHANGED_EVENT: &str = "avatar-windows-changed";
 pub const AVATAR_WINDOW_MODEL_CHANGED_EVENT: &str = "avatar-window-model-changed";
+
+/// Number of avatar windows opened automatically when the app starts.
+pub const DEFAULT_AVATAR_WINDOW_COUNT: u32 = 1;
 
 /// Default avatar overlay size (logical px). Mirrors the old `main` window
 /// config that used to live in tauri.conf.json.
@@ -110,9 +114,26 @@ fn cascade_position(app: &AppHandle, index: u32) -> Option<(f64, f64)> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn avatar_window_spawn(app: AppHandle, model_id: Option<String>) -> Result<String, String> {
+    spawn_avatar_window(&app, model_id)
+}
+
+/// Open the avatar windows that should exist immediately after launch.
+///
+/// Startup must remain usable if window creation fails, so errors are logged
+/// rather than propagated through Tauri setup.
+pub(crate) fn spawn_default_avatar_windows(app: &AppHandle) {
+    for _ in 0..DEFAULT_AVATAR_WINDOW_COUNT {
+        if let Err(error) = spawn_avatar_window(app, None) {
+            eprintln!("[avatar_windows] default startup spawn failed: {error}");
+            break;
+        }
+    }
+}
+
+fn spawn_avatar_window(app: &AppHandle, model_id: Option<String>) -> Result<String, String> {
     let state = app.state::<AvatarWindowState>();
     let _guard = state.spawn_lock.lock().map_err(|e| e.to_string())?;
-    let label = next_avatar_label(&avatar_labels(&app));
+    let label = next_avatar_label(&avatar_labels(app));
     let index = avatar_index(&label).unwrap_or(1);
 
     state
@@ -121,7 +142,7 @@ pub fn avatar_window_spawn(app: AppHandle, model_id: Option<String>) -> Result<S
         .map_err(|e| e.to_string())?
         .insert(label.clone(), model_id);
 
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("companion")
         .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
         .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
@@ -134,7 +155,7 @@ pub fn avatar_window_spawn(app: AppHandle, model_id: Option<String>) -> Result<S
         .visible(false)
         .accept_first_mouse(true);
 
-    if let Some((x, y)) = cascade_position(&app, index) {
+    if let Some((x, y)) = cascade_position(app, index) {
         builder = builder.position(x, y);
     }
 
