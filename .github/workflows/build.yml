@@ -36,12 +36,12 @@ env:
   PLUGIN_VERSIONS: |
     alarms=v0.8.0
     calendar=v0.8.0
-    chat=v0.8.0
+    chat=v0.8.1
     mcp=v0.8.1
     stt=v0.8.0
     tts=v0.8.0
-    vision=v0.8.0
-    vrm=v0.8.0
+    vision=v0.8.1
+    vrm=v0.8.1
 
 jobs:
   build:
