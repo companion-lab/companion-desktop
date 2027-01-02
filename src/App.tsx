@@ -24,6 +24,7 @@ import { SlotOutlet, WidgetHost } from "./plugins/slots";
 import { isWebBridge } from "./web/bridge";
 import {
   pauseFollowingForDrag,
+  reportSeatAnchor,
   resumeFollowingAfterDrag,
   sittingStatus,
   stickToWindowAtDrop,
@@ -144,13 +145,16 @@ export default function App() {
         if (wasPaused) void resumeFollowingAfterDrag().catch(() => {});
         return;
       }
-      // Stick to the window under the avatar (or release if none). The avatar
-      // engine reports its lowest visible pixel so the character's feet land
-      // on the target window's top edge instead of overlapping its content.
-      const lowestY = avatarBus().lowestOpaqueY?.() ?? null;
-      const seatOffset =
-        lowestY === null ? null : Math.max(0, window.innerHeight - lowestY);
-      void stickToWindowAtDrop(seatOffset).catch(() => {});
+      // Stick to the window under the avatar (or release if none). The seat
+      // anchor aligns the pelvis for a true seated pose; the lowest opaque
+      // row remains as the feet-perch fallback.
+      const seat = avatarBus().seatAnchor?.() ?? null;
+      const feetY = avatarBus().lowestOpaqueY?.() ?? null;
+      void stickToWindowAtDrop({
+        seatX: seat?.x ?? null,
+        seatY: seat?.y ?? null,
+        feetY,
+      }).catch(() => {});
     };
     const scheduleDragEnd = (ms: number) => {
       if (dragEndTimer !== null) window.clearTimeout(dragEndTimer);
@@ -189,12 +193,20 @@ export default function App() {
         if (disposed || !primary) return null;
         void sittingStatus()
           .then((status) => {
-            if (!disposed) sittingRef.current = status.attached;
+            if (disposed) return;
+            sittingRef.current = status.attached;
+            avatarBus().setSitting?.(
+              status.attached && status.mode !== "feet",
+            );
           })
           .catch(() => {});
         return win.listen<SittingEvent>("window-sitting-changed", (event) => {
           const was = sittingRef.current;
-          sittingRef.current = event.payload.status.attached;
+          const status = event.payload.status;
+          sittingRef.current = status.attached;
+          avatarBus().setSitting?.(
+            status.attached && status.mode !== "feet",
+          );
           if (!was && sittingRef.current) {
             // Perched: drop pending layout writes so they cannot record the
             // follower's moves.
@@ -254,6 +266,32 @@ export default function App() {
       unlistenScale?.();
     };
   }, []);
+
+  // Report the renderer's projected pelvis anchor to Rust so Settings →
+  // Attach (which has no drag contact point) can center and seat the avatar.
+  // This is only a bone projection; the expensive alpha readback stays on
+  // drag end.
+  useEffect(() => {
+    if (!nativeAvatar) return;
+    let lastKey = "";
+    const report = () => {
+      if (!primaryRef.current) return;
+      const anchor = avatarBus().seatAnchor?.() ?? null;
+      if (!anchor) return;
+      const height = window.innerHeight;
+      const key = `${Math.round(anchor.x)}:${Math.round(anchor.y)}:${height}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      void reportSeatAnchor({ x: anchor.x, y: anchor.y, height }).catch(() => {});
+    };
+    report();
+    const timer = window.setInterval(report, 1000);
+    window.addEventListener("resize", report);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", report);
+    };
+  }, [nativeAvatar]);
 
   useEffect(() => {
     const offUi = onUiPrefsChanged((p) => {

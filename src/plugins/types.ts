@@ -194,6 +194,10 @@ export type AvatarEngineHandlers = {
    *  null. Used by window sitting to put the character's feet on the target
    *  window's top edge. */
   lowestOpaqueY?: () => number | null;
+  /** Window-local CSS pelvis/contact point for a seated window-edge pose. */
+  seatAnchor?: () => { x: number; y: number } | null;
+  /** Toggle the seated edge pose. */
+  setSitting?: (sitting: boolean) => void;
 };
 
 /** Streaming speech handle (mirrors the host's StreamTts contract). */
@@ -373,6 +377,8 @@ export type SittingStatus = {
   offsetX: number;
   /** Logical px added to "companion bottom on the target's top edge". */
   offsetY: number;
+  /** `"seat"` for pelvis/edge sitting, `"feet"` for the standing perch. */
+  mode: "seat" | "feet" | string;
   /** False on sessions that cannot enumerate foreign windows (Wayland). */
   supported: boolean;
 };

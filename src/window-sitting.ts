@@ -22,13 +22,25 @@ export type SitTarget = {
 };
 
 /** Current sitting state, mirrored from the Rust tracker. */
+export type SittingMode = "seat" | "feet";
+
 export type SittingStatus = {
   attached: boolean;
   target: SitTarget | null;
   offsetX: number;
   offsetY: number;
+  mode: SittingMode | string;
   /** False on sessions that cannot enumerate foreign windows (Wayland). */
   supported: boolean;
+};
+
+/** Avatar contact points measured in window-local CSS pixels. */
+export type DropContacts = {
+  /** Projected pelvis/seat contact. */
+  seatX?: number | null;
+  seatY?: number | null;
+  /** Lowest opaque avatar row (feet fallback). */
+  feetY?: number | null;
 };
 
 /** Payload of the host `window-sitting-changed` event. */
@@ -77,15 +89,29 @@ export async function resumeFollowingAfterDrag(): Promise<void> {
   await invoke("window_sit_set_paused", { paused: false });
 }
 
+/** Report the renderer's projected pelvis contact for manual Attach. */
+export async function reportSeatAnchor(anchor: {
+  x: number;
+  y: number;
+  height: number;
+}): Promise<void> {
+  await invoke("window_sit_report_seat", {
+    seat_x: anchor.x,
+    seat_y: anchor.y,
+    height: anchor.height,
+  });
+}
+
 /** Called when a drag of the avatar ends: stick to the topmost other app's
  *  window under the companion (or release when dropped on the desktop).
- *  `seatOffset` is the distance in CSS px from the companion's bottom edge to
- *  the avatar's lowest visible pixel, so the character's feet land on the
- *  target window's top edge. */
+ *  Contact points let the host align either the pelvis (seated pose) or the
+ *  lowest visible pixel (feet perch) with the target's top edge. */
 export async function stickToWindowAtDrop(
-  seatOffset?: number | null,
+  contacts: DropContacts,
 ): Promise<SittingStatus> {
   return invoke<SittingStatus>("window_sit_stick", {
-    seat_offset: seatOffset ?? null,
+    seat_x: contacts.seatX ?? null,
+    seat_y: contacts.seatY ?? null,
+    feet_y: contacts.feetY ?? null,
   });
 }

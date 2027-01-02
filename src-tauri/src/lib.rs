@@ -196,6 +196,7 @@ pub fn run() {
             window_sitting::window_sit_attach,
             window_sitting::window_sit_detach,
             window_sitting::window_sit_status,
+            window_sitting::window_sit_report_seat,
             window_sitting::window_sit_set_offset,
             window_sitting::window_sit_set_paused,
             window_sitting::window_sit_stick,

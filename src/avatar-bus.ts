@@ -75,6 +75,11 @@ export type AvatarHandlers = {
    *  edge. Optional so engines that cannot measure it fall back to the
    *  companion window's bottom edge. */
   lowestOpaqueY?: () => number | null;
+  /** Window-local CSS contact point used when the avatar is seated on a window
+   *  edge (pelvis/contact surface), or null when it cannot be measured. */
+  seatAnchor?: () => { x: number; y: number } | null;
+  /** Toggle the seated edge pose for the primary avatar window. */
+  setSitting?: (sitting: boolean) => void;
   /** Carry reaction while the window is dragged (see ui/drag-react.ts):
    *  normalized lean target, +x = screen right, +y = screen down; null =
    *  released, the engine settles the pose back. Streamed per move event —
@@ -96,6 +101,8 @@ const noopHandlers: AvatarHandlers = {
   describeCapabilities: () => ({ emotions: [], motions: [] }),
   pixelAlphaAt: () => null,
   lowestOpaqueY: () => null,
+  seatAnchor: () => null,
+  setSitting: () => {},
   setCarry: () => {},
 };
 
